@@ -57,6 +57,10 @@ paths:
 - English→Korean accepts any one stored meaning or approved alias and tracks
   each core meaning; Korean→English tracks per word. Near typos are never
   auto-correct: the user accepts once or adds an approved answer (Mac only).
+- A Korean→English question shows one meaning, fixed at question creation:
+  nonblank core meanings (else any nonblank active meaning) in UUID order,
+  indexed by a stable hash of session and word IDs, so sessions rotate
+  across every meaning without persisted state or attempt scans.
 - The acknowledgement panel shows headword, all meanings and the submitted
   answer before confirm/correct; `unknown` is an immediate failure.
 - Multiple choice (`QuestionFormat.multipleChoice`): one correct + three

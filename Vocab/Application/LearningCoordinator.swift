@@ -125,11 +125,28 @@ struct SessionQuestion: Identifiable {
     let format: QuestionFormat
     let index: Int
     let choices: [MultipleChoiceOption]
+    /// Fixed at creation so the shown text, the feedback panel and the stored
+    /// attempt prompt agree for the whole question.
+    let prompt: String
 
-    var prompt: String {
+    /// `promptSeed` picks which Korean meaning a Korean→English question shows;
+    /// pass a per-session value so different sessions rotate across meanings.
+    init(
+        word: WordRecord,
+        direction: PracticeDirection,
+        format: QuestionFormat,
+        index: Int,
+        choices: [MultipleChoiceOption],
+        promptSeed: UInt64 = 0
+    ) {
+        self.word = word
+        self.direction = direction
+        self.format = format
+        self.index = index
+        self.choices = choices
         switch direction {
-        case .enToKo: word.term
-        case .koToEn: word.activeMeanings.first(where: \.isCore)?.text ?? word.activeMeanings.first?.text ?? ""
+        case .enToKo: prompt = word.term
+        case .koToEn: prompt = word.koreanPromptMeaning(seed: promptSeed)?.text ?? ""
         }
     }
 }
@@ -200,6 +217,19 @@ extension WordRecord {
 
     var defaultCorrectionMeaningID: UUID? {
         correctionCandidateMeanings.first?.id
+    }
+
+    /// Korean→English prompt candidates: nonblank core meanings, else any
+    /// nonblank active meaning, in UUID order because SwiftData to-many
+    /// relationships are unordered. O(m log m) for m meanings.
+    func koreanPromptMeaning(seed: UInt64) -> MeaningRecord? {
+        let nonblank = activeMeanings.filter {
+            !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let core = nonblank.filter(\.isCore)
+        let candidates = (core.isEmpty ? nonblank : core).sorted { $0.id.uuidString < $1.id.uuidString }
+        guard !candidates.isEmpty else { return nil }
+        return candidates[Int(seed % UInt64(candidates.count))]
     }
 }
 
@@ -1159,7 +1189,14 @@ final class LearningCoordinator {
         switch format {
         case .typed:
             return selected.enumerated().map {
-                SessionQuestion(word: $0.element, direction: direction, format: .typed, index: $0.offset, choices: [])
+                SessionQuestion(
+                    word: $0.element,
+                    direction: direction,
+                    format: .typed,
+                    index: $0.offset,
+                    choices: [],
+                    promptSeed: promptSeed(for: $0.element, sessionID: sessionID)
+                )
             }
         case .multipleChoice:
             var questions: [SessionQuestion] = []
@@ -1180,11 +1217,16 @@ final class LearningCoordinator {
                     direction: direction,
                     format: .multipleChoice,
                     index: questions.count,
-                    choices: choices
+                    choices: choices,
+                    promptSeed: promptSeed(for: word, sessionID: sessionID)
                 ))
             }
             return questions
         }
+    }
+
+    private func promptSeed(for word: WordRecord, sessionID: UUID) -> UInt64 {
+        stableHash("prompt-\(sessionID.uuidString)-\(word.id.uuidString)")
     }
 
     private struct MultipleChoiceCandidate {
