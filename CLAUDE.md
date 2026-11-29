@@ -33,6 +33,9 @@ one explicitly when a change affects its area without touching those paths.
 5. When a change alters a recorded policy, update it in the same change.
    A new, changed or removed convention from the user goes through the
    `convention` skill.
+6. Every reply to the user (chat answers, summaries, questions, next-step
+   recaps and buttons) is written in Korean; keep code identifiers,
+   commands, paths and quoted output as they are.
 
 ## Where Conventions Live
 
