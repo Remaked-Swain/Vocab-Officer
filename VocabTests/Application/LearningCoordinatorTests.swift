@@ -596,6 +596,38 @@ final class LearningCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.judge(answer: try XCTUnwrap(koToEnQuestion.choices.first(where: \.isCorrect)).id.uuidString, for: koToEnQuestion).automaticResult, .correct)
     }
 
+    func testKoreanToEnglishPromptRotatesAcrossCoreMeaningsBetweenSessions() throws {
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        let word = try coordinator.addLooseWord(term: "board", meaningsText: "판자, 탑승하다, 위원회", date: testDate)
+        let meaningTexts = Set(word.activeMeanings.map(\.text))
+        XCTAssertEqual(meaningTexts.count, 3)
+
+        var shown = Set<String>()
+        for _ in 0..<40 {
+            let (_, questions) = try coordinator.generateSession(mode: .today, direction: .koToEn, date: testDate)
+            let question = try XCTUnwrap(questions.first)
+            XCTAssertTrue(meaningTexts.contains(question.prompt))
+            shown.insert(question.prompt)
+        }
+
+        XCTAssertEqual(shown, meaningTexts)
+    }
+
+    func testKoreanToEnglishPromptIsStableForSeedAndSkipsBlankAndNonCoreMeanings() throws {
+        let word = WordRecord(term: "board", createdAt: testDate)
+        word.appendMeaning(MeaningRecord(text: "판자"))
+        word.appendMeaning(MeaningRecord(text: "   "))
+        word.appendMeaning(MeaningRecord(text: "보충", isCore: false))
+
+        for seed in UInt64(0)..<8 {
+            XCTAssertEqual(word.koreanPromptMeaning(seed: seed)?.text, "판자")
+        }
+        let question = SessionQuestion(word: word, direction: .koToEn, format: .typed, index: 0, choices: [], promptSeed: 5)
+        XCTAssertEqual(question.prompt, "판자")
+        XCTAssertNil(WordRecord(term: "empty", createdAt: testDate).koreanPromptMeaning(seed: 1))
+    }
+
     func testMultipleChoiceDistractorsVaryBetweenSessions() throws {
         let context = try makeContext()
         let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
