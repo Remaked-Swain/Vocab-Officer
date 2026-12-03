@@ -710,6 +710,23 @@ final class LearningCoordinator {
         try saveAndNotifyChange()
     }
 
+    /// Tests of any mode, direction or format finished on the Seoul day of `date`.
+    func completedTestCount(onDayOf date: Date) throws -> Int {
+        let calendar = StudyCalendar()
+        let dayStart = calendar.startOfDay(for: date)
+        guard let nextDayStart = calendar.date(byAddingDays: 1, to: dayStart) else { return 0 }
+        var descriptor = FetchDescriptor<TestSessionRecord>(predicate: #Predicate { session in
+            if let completedAt = session.completedAt {
+                return session.deletedAt == nil && completedAt >= dayStart && completedAt < nextDayStart
+            } else {
+                return false
+            }
+        })
+        descriptor.propertiesToFetch = [\.id]
+        // IDs are not unique in the store, so an imported duplicate must count once.
+        return Set(try context.fetch(descriptor).map(\.id)).count
+    }
+
     func updateWord(_ word: WordRecord, term: String, meaningsText: String) throws {
         try requireLearningFactWriting()
         try requireVocabularyAuthoring()

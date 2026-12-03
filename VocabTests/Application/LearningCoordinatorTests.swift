@@ -1664,6 +1664,64 @@ final class LearningCoordinatorTests: XCTestCase {
         try context.save()
     }
 
+    func testCompletedTestCountResetsAtSeoulMidnightAndCombinesEveryTestType() throws {
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        // Seoul midnight on 2026-05-25.
+        let midnight = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-05-24T15:00:00Z"))
+        let nextMidnight = midnight.addingTimeInterval(86_400)
+
+        @discardableResult
+        func insertSession(
+            id: UUID = UUID(),
+            mode: SessionMode = .mixed,
+            direction: PracticeDirection = .enToKo,
+            format: QuestionFormat = .typed,
+            completedAt: Date?
+        ) -> TestSessionRecord {
+            let startedAt = (completedAt ?? midnight).addingTimeInterval(-60)
+            let session = TestSessionRecord(
+                id: id,
+                directionRaw: direction.rawValue,
+                modeRaw: mode.rawValue,
+                seoulDay: SeoulCalendar.day(for: startedAt),
+                wordIDs: [],
+                wasReduced: true,
+                startedAt: startedAt,
+                questionFormatRaw: format.rawValue
+            )
+            session.completedAt = completedAt
+            context.insert(session)
+            return session
+        }
+
+        insertSession(completedAt: midnight.addingTimeInterval(-1))
+        insertSession(completedAt: nil)
+        let deleted = insertSession(completedAt: midnight.addingTimeInterval(10))
+        deleted.deletedAt = midnight.addingTimeInterval(20)
+        // Started before midnight, finished exactly at it.
+        insertSession(completedAt: midnight)
+        let duplicated = insertSession(
+            mode: .review,
+            direction: .koToEn,
+            format: .multipleChoice,
+            completedAt: nextMidnight.addingTimeInterval(-1)
+        )
+        insertSession(id: duplicated.id, completedAt: duplicated.completedAt)
+        try context.save()
+
+        XCTAssertEqual(try coordinator.completedTestCount(onDayOf: midnight), 2)
+        XCTAssertEqual(try coordinator.completedTestCount(onDayOf: nextMidnight.addingTimeInterval(-1)), 2)
+        XCTAssertEqual(try coordinator.completedTestCount(onDayOf: nextMidnight), 0)
+
+        let session = insertSession(completedAt: nil)
+        try coordinator.completeSession(session, date: nextMidnight)
+        XCTAssertEqual(try coordinator.completedTestCount(onDayOf: nextMidnight), 1)
+        // A retried completion of the same test is still one test.
+        try coordinator.completeSession(session, date: nextMidnight.addingTimeInterval(5))
+        XCTAssertEqual(try coordinator.completedTestCount(onDayOf: nextMidnight), 1)
+    }
+
     private var testDate: Date {
         ISO8601DateFormatter().date(from: "2026-05-25T01:00:00Z")!
     }
