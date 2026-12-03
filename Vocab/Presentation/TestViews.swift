@@ -142,6 +142,7 @@ struct TestRunnerView: View {
     @State private var notice: String?
     @State private var tally = TestSessionTally()
     @State private var isCompleted = false
+    @State private var completedTodayCount: Int?
     @FocusState private var focus: FocusTarget?
 
     private var question: SessionQuestion? {
@@ -150,7 +151,7 @@ struct TestRunnerView: View {
 
     var body: some View {
         if isCompleted {
-            TestCompletionView(modeTitle: run.session.modeRaw, tally: tally, onClose: closeRunner)
+            TestCompletionView(modeTitle: run.session.modeRaw, tally: tally, completedTodayCount: completedTodayCount, onClose: closeRunner)
                 .frame(minWidth: 760, minHeight: 640)
         } else if let question {
             content(question)
@@ -407,7 +408,11 @@ struct TestRunnerView: View {
             try LearningCoordinator(context: context).commit(answer: answer, result: final, automatic: judgeResult.automaticResult, matchedMeaningID: finalMeaningID, question: question, session: run.session, correction: final == judgeResult.automaticResult ? nil : (addAlias ? "acceptedAlias" : "oneTimeCorrection"))
             tally.record(final, forQuestionAt: index)
             if index + 1 == run.questions.count {
-                try LearningCoordinator(context: context).completeSession(run.session)
+                let coordinator = LearningCoordinator(context: context)
+                let completionDate = Date.now
+                try coordinator.completeSession(run.session, date: completionDate)
+                // Display only: a failed count must not block a saved completion.
+                completedTodayCount = try? coordinator.completedTestCount(onDayOf: completionDate)
                 isCompleted = true
             } else {
                 index += 1

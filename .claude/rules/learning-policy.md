@@ -112,7 +112,10 @@ paths:
 - iOS tabs mirror the Mac learning section (테스트, 학습 카드, 복습) in name,
   symbol and order; page titles come from the navigation item name.
 - A finished test shows a completion summary before closing; the tally is
-  display-only and never feeds grading.
+  display-only and never feeds grading. It also shows how many tests of any
+  type were completed that `Asia/Seoul` day (reset at 00:00), derived from
+  `completedAt` rather than a stored counter; unfinished tests do not count,
+  and a failed count hides the card without blocking completion.
 - Each page has exactly one scroll container; put headers and status panels
   inside the List (a Section) or in a safe-area inset, never in a VStack
   above it. Prominent (`borderedProminent`) buttons are text-only on both
