@@ -214,9 +214,20 @@ struct AnswerComparisonView: View {
 struct TestCompletionView: View {
     let modeTitle: String
     let tally: TestSessionTally
+    /// Includes the test just finished; nil hides the card when the count is unavailable.
+    let completedTodayCount: Int?
     let onClose: () -> Void
 
     var body: some View {
+        // Scrolls only when a small screen or large text cannot fit the summary.
+        ViewThatFits(in: .vertical) {
+            summary
+            ScrollView { summary }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var summary: some View {
         VStack(spacing: 24) {
             VStack(spacing: 8) {
                 Image(systemName: "checkmark.seal.fill")
@@ -228,21 +239,26 @@ struct TestCompletionView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
-            HStack(spacing: 12) {
-                ForEach(FinalResult.judgementOrder, id: \.self) { result in
-                    VStack(spacing: 6) {
-                        Image(systemName: result.systemImage)
-                            .foregroundStyle(result.tint)
-                        Text("\(tally.count(of: result))")
-                            .font(.title2.monospacedDigit().weight(.semibold))
-                        Text(result.title)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+            VStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    ForEach(FinalResult.judgementOrder, id: \.self) { result in
+                        VStack(spacing: 6) {
+                            Image(systemName: result.systemImage)
+                                .foregroundStyle(result.tint)
+                            Text("\(tally.count(of: result))")
+                                .font(.title2.monospacedDigit().weight(.semibold))
+                            Text(result.title)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(.background.secondary, in: RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous))
+                        .accessibilityElement(children: .combine)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous))
-                    .accessibilityElement(children: .combine)
+                }
+                if let completedTodayCount {
+                    completedTodayCard(count: completedTodayCount)
                 }
             }
             .frame(maxWidth: 420)
@@ -258,6 +274,23 @@ struct TestCompletionView: View {
             .keyboardShortcut(.defaultAction)
         }
         .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func completedTodayCard(count: Int) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "calendar")
+                .foregroundStyle(.tint)
+            Text("오늘 수행한 테스트")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text("\(count)회")
+                .font(.title2.monospacedDigit().weight(.semibold))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }

@@ -811,6 +811,7 @@ private struct VocabIOSTestRunnerView: View {
     @State private var notice: String?
     @State private var tally = TestSessionTally()
     @State private var isCompleted = false
+    @State private var completedTodayCount: Int?
     @FocusState private var answerFocused: Bool
 
     private var question: SessionQuestion? {
@@ -819,7 +820,7 @@ private struct VocabIOSTestRunnerView: View {
 
     var body: some View {
         if isCompleted {
-            TestCompletionView(modeTitle: run.session.modeRaw, tally: tally) { dismiss() }
+            TestCompletionView(modeTitle: run.session.modeRaw, tally: tally, completedTodayCount: completedTodayCount) { dismiss() }
                 .navigationTitle("테스트")
                 .navigationBarTitleDisplayMode(.inline)
         } else if let question {
@@ -1011,7 +1012,10 @@ private struct VocabIOSTestRunnerView: View {
             )
             tally.record(final, forQuestionAt: index)
             if index + 1 == run.questions.count {
-                try coordinator.completeSession(run.session)
+                let completionDate = Date.now
+                try coordinator.completeSession(run.session, date: completionDate)
+                // Display only: a failed count must not block a saved completion.
+                completedTodayCount = try? coordinator.completedTestCount(onDayOf: completionDate)
                 answerFocused = false
                 isCompleted = true
             } else {
