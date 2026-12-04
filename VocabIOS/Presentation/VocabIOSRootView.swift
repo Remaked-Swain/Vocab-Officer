@@ -275,7 +275,8 @@ struct VocabIOSRootView: View {
                     hydrationState: hydrationState,
                     hydrationMessage: hydrationMessage,
                     isChecking: isRefreshingConnection,
-                    refresh: { await requestConnectionRefresh(reason: .manual) }
+                    refresh: { await requestConnectionRefresh(reason: .manual) },
+                    checkAccountStatusIfUnchecked: { await checkCloudAccountStatusIfUnchecked() }
                 )
             }
         }
@@ -358,6 +359,28 @@ struct VocabIOSRootView: View {
                 VocabMutationAuthorityRuntime.set(authority)
             }
         }
+    }
+
+    /// Display only, never hydration or audit work. A launch with usable
+    /// local content skips the initial refresh, so the first Settings visit
+    /// of the process replaces the "not checked yet" placeholders. Any
+    /// completed check leaves `.unknown`, so later visits make no request;
+    /// rechecks stay on the manual button.
+    @MainActor
+    private func checkCloudAccountStatusIfUnchecked() async {
+        guard cloudKitState == .unknown, !isRefreshingConnection else { return }
+        async let account = VocabCloudKitStatusService().accountStatus()
+        let fetchedClaim = await VocabCloudKitBootstrapClaimService().fixedClaimStatus()
+        let accountState = await account
+        // Leaving Settings cancels the check, and a cancelled deadline
+        // yields a failure fallback; keep the placeholder for the next visit.
+        // A full refresh that finished meanwhile already holds fresher state.
+        guard !Task.isCancelled, cloudKitState == .unknown else { return }
+        claimStatus = fetchedClaim
+        cloudKitState = VocabCloudKitStatusService.resolve(
+            accountState: accountState,
+            claimStatus: fetchedClaim
+        )
     }
 
     @MainActor
@@ -462,6 +485,7 @@ private struct VocabIOSConnectionStatusView: View {
     let hydrationMessage: String?
     let isChecking: Bool
     let refresh: () async -> Void
+    let checkAccountStatusIfUnchecked: () async -> Void
 
     var body: some View {
         List {
@@ -498,6 +522,7 @@ private struct VocabIOSConnectionStatusView: View {
                 .disabled(isChecking)
             }
         }
+        .task { await checkAccountStatusIfUnchecked() }
     }
 
     private var claimDescription: String {

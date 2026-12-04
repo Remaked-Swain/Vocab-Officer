@@ -20,7 +20,12 @@ one explicitly when a change affects its area without touching those paths.
 
 ## Workflow
 
-1. Check `git status --short`; preserve unrelated changes.
+1. Check `git status --short`; preserve unrelated changes. A change that
+   edits files is one work unit, mapped 1:1:1 to an issue, a branch off
+   `develop` and a PR. Before the first edit, register its issue (observed
+   vs expected behavior) or reuse the open issue it belongs to, and switch
+   to that issue's branch. Never edit on `develop` or `main`, and never
+   split one unit into separate or stacked branches and PRs.
 2. Before tests, review the change for time/space complexity, cache lifetime,
    architecture direction, SOLID and readability. Performance and readability
    are acceptance criteria for every change.
@@ -33,9 +38,12 @@ one explicitly when a change affects its area without touching those paths.
 5. When a change alters a recorded policy, update it in the same change.
    A new, changed or removed convention from the user goes through the
    `convention` skill.
-6. Every reply to the user (chat answers, summaries, questions, next-step
-   recaps and buttons) is written in Korean; keep code identifiers,
-   commands, paths and quoted output as they are.
+6. Commit each logical change separately on the unit's branch, then open
+   its PR to `develop`, closing its issue.
+7. Every reply to the user (chat answers, summaries, questions, next-step
+   recaps and buttons) and every issue and PR title and body is written in
+   Korean; keep code identifiers, commands, paths and quoted output as they
+   are. Commit messages stay in English.
 
 ## Where Conventions Live
 
@@ -50,20 +58,13 @@ its area rule under `## Pitfalls` as one line with the commit hash.
 
 ## Git
 
-- One work unit maps 1:1:1 to an issue, a branch and a PR. Smaller pieces of
-  the same unit are separate commits on that branch, never separate or
-  stacked branches and PRs.
 - Commits: `type(scope): imperative summary` (`feat`, `fix`, `refactor`,
   `docs`, `chore`, `test`); the body states why. Audited commits end with
-  `Audit: approved`. One logical change per commit.
-- PRs target `develop`; the description lists changed areas, the
-  improvement achieved (measured before/after where possible), its limits
-  and residual risk, the reason behind each design decision (including
-  alternatives considered and rejected), and the verification run. Issues
-  state observed vs expected behavior.
-- Issue and PR titles and bodies are written in Korean for the Korean user;
-  keep code identifiers, commands, paths and quoted output as they are.
-  Commit messages keep the English format above.
+  `Audit: approved`.
+- PR descriptions list changed areas, the improvement achieved (measured
+  before/after where possible), its limits and residual risk, the reason
+  behind each design decision (including alternatives considered and
+  rejected), and the verification run.
 
 ## Agents And Tools
 
