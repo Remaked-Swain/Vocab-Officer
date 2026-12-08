@@ -141,7 +141,7 @@ final class LearningCoordinatorTests: XCTestCase {
         XCTAssertLessThanOrEqual(p95, 0.010)
     }
 
-    func testGenerateSessionLargeFixtureP95MeetsTarget() throws {
+    func testGenerateSessionLargeFixtureFillsSessionAndReportsP95() throws {
         try requirePerformanceTests()
         let context = try makeContext()
         let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
@@ -152,8 +152,8 @@ final class LearningCoordinatorTests: XCTestCase {
             XCTAssertEqual(generated.1.count, 20)
         }
 
+        // Measurement only: the user withdrew the agent-set 300 ms target (#47).
         print("PERF generate_session_mixed_10000_words_10000_sessions_p95_ms=\(p95 * 1000)")
-        XCTAssertLessThanOrEqual(p95, 0.300)
     }
 
     func testVocabularyRegistrationScalingAtProductionMultiples() throws {

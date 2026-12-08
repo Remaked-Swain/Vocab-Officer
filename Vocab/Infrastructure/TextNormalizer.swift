@@ -26,9 +26,19 @@ struct SeoulCalendar {
         return calendar
     }()
 
+    /// `yyyy-MM-dd` in Asia/Seoul. Session generation calls this for every
+    /// word, so it pads by hand: `String(format:)` cost ~4 µs a call.
     static func day(for date: Date) -> String {
         let components = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
+        return zeroPadded(components.year ?? 0, width: 4)
+            + "-" + zeroPadded(components.month ?? 0, width: 2)
+            + "-" + zeroPadded(components.day ?? 0, width: 2)
+    }
+
+    private static func zeroPadded(_ value: Int, width: Int) -> String {
+        let digits = String(value)
+        guard digits.count < width else { return digits }
+        return String(repeating: "0", count: width - digits.count) + digits
     }
 
     static func daysAgo(_ count: Int, from date: Date) -> Date {
