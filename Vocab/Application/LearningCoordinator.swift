@@ -517,14 +517,10 @@ final class LearningCoordinator {
             return reviewOrder(unseenToday, exposure: exposure)
                 + reviewOrder(seenToday, exposure: exposure)
         }
-        let linkedWordIDs = setMembership.linkedWordIDs
-        let legacyLooseCandidates = fairOrder(
-            words.filter { !linkedWordIDs.contains($0.id) },
-            exposure: exposure
-        )
         let maintenancePolicy = MasteryMaintenancePolicy()
         let promotionPolicy = MasteryPromotionPolicy()
-        let promotionCandidates = fairOrderPreferUnseenToday(
+        // Lazy: each scans the whole library, and only some modes use them.
+        lazy var promotionCandidates = fairOrderPreferUnseenToday(
             eligibleActiveWords.filter { word in
                 promotionPolicy.isDue(
                     verifiedSuccessDays: verifiedSuccessDays(for: word),
@@ -535,7 +531,7 @@ final class LearningCoordinator {
             exposure: exposure,
             alreadyPresentedTodayIDs: alreadyPresentedTodayIDs
         )
-        let masteryMaintenanceCandidates = orderedMasteryMaintenanceCandidates(
+        lazy var masteryMaintenanceCandidates = orderedMasteryMaintenanceCandidates(
             maintenanceWords,
             policy: maintenancePolicy,
             asOf: date,
@@ -556,6 +552,11 @@ final class LearningCoordinator {
                 + fairOrder(selectedSetWords.filter { allPresentedIDs.contains($0.id) }, exposure: exposure)
             selected = Array(prioritized.prefix(20))
         case .loose:
+            let linkedWordIDs = setMembership.linkedWordIDs
+            let legacyLooseCandidates = fairOrder(
+                words.filter { !linkedWordIDs.contains($0.id) },
+                exposure: exposure
+            )
             selected = Array(legacyLooseCandidates.prefix(20))
         case .review:
             let orderedReview = orderedReviewCandidates()
