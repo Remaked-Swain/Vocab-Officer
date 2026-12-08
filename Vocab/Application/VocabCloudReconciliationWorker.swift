@@ -223,6 +223,13 @@ actor VocabCloudReconciliationWorker {
         // which made each page re-sort the whole table (#25). No caller
         // depends on order: results go into dictionaries or replay, which
         // sorts by its own key.
+        //
+        // Suspend before that fetch: a call from the main actor can start
+        // running inline on the main thread until its first suspension, and
+        // this whole-table fetch is the audit's longest synchronous stretch
+        // (~3.6 s for 200,000 attempts). Resuming from the yield runs on the
+        // worker's own executor.
+        await Task.yield()
         let records = try modelContext.fetch(FetchDescriptor<T>())
         for start in stride(from: 0, to: records.count, by: auditBatchSize) {
             try body(Array(records[start..<min(start + auditBatchSize, records.count)]))

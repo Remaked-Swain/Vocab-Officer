@@ -171,6 +171,10 @@ warning. The probe record type must exist in the Production schema.
 - A no-op write (reassigning an unchanged value) leaves the context dirty;
   sorted `fetchOffset` pages are then evaluated in memory, so a real
   library's full audit never finished (a397c86).
+- A `@ModelActor` method called from the main actor can run inline on the
+  main thread until its first suspension; the audit's whole-table attempt
+  fetch sat there and blocked it ~3.6 s (a397c86). Suspend before heavy
+  synchronous work.
 
 ## Open Items
 
