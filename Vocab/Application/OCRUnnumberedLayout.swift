@@ -8,6 +8,7 @@ enum OCRUnnumberedLayout {
     struct Entry: Equatable {
         let term: String
         let meaning: String
+        let evidence: OCRRowEvidence
     }
 
     /// Column starts further apart than this begin a new column.
@@ -43,14 +44,21 @@ enum OCRUnnumberedLayout {
             }
             .compactMap { termIndex in
                 guard let assigned = meaningsByTerm[termIndex] else { return nil }
-                // Tiled recognition can report one meaning twice with shifted boxes.
-                var seen: Set<String> = []
-                var parts: [String] = []
-                for token in LayoutToken.readingSequence(assigned) where seen.insert(token.text).inserted {
-                    parts.append(token.text)
-                }
-                let meaning = parts.joined(separator: " ")
-                return Entry(term: terms[termIndex].term.lowercased(), meaning: meaning)
+                let pieces = OCRMeaningPieces.pieces(
+                    fromLines: LayoutToken.readingLines(assigned),
+                    text: \.text,
+                    evidence: \.evidence
+                )
+                let term = terms[termIndex].term.lowercased()
+                return Entry(
+                    term: term,
+                    meaning: OCRMeaningPieces.joined(pieces),
+                    evidence: OCRRowEvidence(
+                        term: term,
+                        termEvidence: terms[termIndex].token.evidence,
+                        meaningPieces: pieces
+                    )
+                )
             }
     }
 
@@ -89,9 +97,12 @@ enum OCRUnnumberedLayout {
         let box = token.boundingBox
         let headBox = CGRect(x: box.minX, y: box.minY, width: box.width * split, height: box.height)
         let meaningBox = CGRect(x: headBox.maxX, y: box.minY, width: box.width - headBox.width, height: box.height)
+        // Alternatives read the whole line, so neither half can use them.
+        var halfEvidence = token.evidence
+        halfEvidence.alternatives = []
         return [
-            LayoutToken(text: head, boundingBox: headBox),
-            LayoutToken(text: String(text[meaningStart...]), boundingBox: meaningBox)
+            LayoutToken(text: head, boundingBox: headBox, evidence: halfEvidence),
+            LayoutToken(text: String(text[meaningStart...]), boundingBox: meaningBox, evidence: halfEvidence)
         ]
     }
 
@@ -164,6 +175,7 @@ enum OCRUnnumberedLayout {
 private final class LayoutToken {
     let text: String
     let boundingBox: CGRect
+    let evidence: OCRTokenEvidence
 
     /// Drops empty text and the page margins, where status bars and page
     /// numbers sit, matching the numbered layout's content area.
@@ -175,12 +187,13 @@ private final class LayoutToken {
               box.midX > 0.02, box.midX < 0.98 else {
             return nil
         }
-        self.init(text: text, boundingBox: box)
+        self.init(text: text, boundingBox: box, evidence: token.evidence)
     }
 
-    init(text: String, boundingBox: CGRect) {
+    init(text: String, boundingBox: CGRect, evidence: OCRTokenEvidence) {
         self.text = text
         self.boundingBox = boundingBox
+        self.evidence = evidence
     }
 
     var minX: CGFloat { boundingBox.minX }
@@ -195,7 +208,7 @@ private final class LayoutToken {
     /// Top-down lines, each left to right. Lines are built from the topmost
     /// token of each band because "same line" is not transitive and cannot be
     /// a sort comparator.
-    static func readingSequence(_ tokens: [LayoutToken]) -> [LayoutToken] {
+    static func readingLines(_ tokens: [LayoutToken]) -> [[LayoutToken]] {
         var lines: [[LayoutToken]] = []
         for token in tokens.sorted(by: { $0.centerY > $1.centerY }) {
             if let anchor = lines.last?.first, anchor.isOnSameLine(as: token) {
@@ -204,6 +217,6 @@ private final class LayoutToken {
                 lines.append([token])
             }
         }
-        return lines.flatMap { line in line.sorted { $0.minX < $1.minX } }
+        return lines.map { line in line.sorted { $0.minX < $1.minX } }
     }
 }

@@ -4,11 +4,20 @@ import Foundation
 struct OCRTextToken {
     let text: String
     let boundingBox: CGRect
+    var evidence: OCRTokenEvidence = .none
 }
 
 struct OCRVocabularyFormattingResult {
     let text: String
     let suspectedMissingNumbers: [String]
+    /// Evidence for each line of `text`, in order.
+    let rows: [OCRRowEvidence]
+
+    init(text: String, suspectedMissingNumbers: [String], rows: [OCRRowEvidence] = []) {
+        self.text = text
+        self.suspectedMissingNumbers = suspectedMissingNumbers
+        self.rows = rows
+    }
 
     func unresolvedMissingNumbers(in editedText: String) -> [String] {
         let presentNumbers = Set(IntakeNumberSequenceAnalyzer.numberPrefixes(in: editedText))
@@ -31,11 +40,15 @@ enum OCRVocabularyFormatter {
     static func formatPagesWithDiagnostics(_ pages: [[OCRTextToken]]) throws -> OCRVocabularyFormattingResult {
         let pageExtractions = pages.map(extractEntries)
         var lines: [String] = []
+        var rows: [OCRRowEvidence] = []
         for (page, extraction) in zip(pages, pageExtractions) {
             if extraction.entries.isEmpty {
-                lines += OCRUnnumberedLayout.entries(from: page).map { "\($0.term)\t\($0.meaning)" }
+                let entries = OCRUnnumberedLayout.entries(from: page)
+                lines += entries.map { "\($0.term)\t\($0.meaning)" }
+                rows += entries.map(\.evidence)
             } else {
                 lines += extraction.entries.map { "\($0.numberText)-\($0.term)-\($0.meaning)" }
+                rows += extraction.entries.map(\.evidence)
             }
         }
         guard !lines.isEmpty else { throw failureReason(for: pages) }
@@ -49,7 +62,8 @@ enum OCRVocabularyFormatter {
         )
         return OCRVocabularyFormattingResult(
             text: text,
-            suspectedMissingNumbers: suspectedMissingNumbers
+            suspectedMissingNumbers: suspectedMissingNumbers,
+            rows: rows
         )
     }
 
@@ -66,7 +80,13 @@ enum OCRVocabularyFormatter {
 
     private static func extractEntries(from tokens: [OCRTextToken]) -> PageExtraction {
         let normalized = tokens
-            .map { NormalizedToken(text: OCRTokenClassifier.clean($0.text), boundingBox: $0.boundingBox) }
+            .map {
+                NormalizedToken(
+                    text: OCRTokenClassifier.clean($0.text),
+                    boundingBox: $0.boundingBox,
+                    evidence: $0.evidence
+                )
+            }
             .filter { !$0.text.isEmpty && isContentToken($0) }
         let numbers = normalized.compactMap { token -> (token: NormalizedToken, number: Int, text: String)? in
             guard let numberText = OCRTokenClassifier.normalizedNumberText(token.text),
@@ -180,7 +200,7 @@ enum OCRVocabularyFormatter {
         }
         let termToken = termMatch.0
 
-        let meaningTokens = nearestMeaningLine(
+        let meaningLines = meaningLinesFromNearest(
             in: rowTokens.filter {
                 OCRTokenClassifier.isMeaningToken($0.text) &&
                 $0 !== termToken &&
@@ -188,16 +208,18 @@ enum OCRVocabularyFormatter {
             },
             to: termToken
         )
+        let meaningTokens = meaningLines.flatMap { $0 }
         guard !meaningTokens.isEmpty else { return nil }
 
-        // Tiled recognition can report one meaning twice with shifted boxes.
-        let meaning = orderedUnique(meaningTokens.map(\.text)).joined(separator: " ")
+        let pieces = OCRMeaningPieces.pieces(fromLines: meaningLines, text: \.text, evidence: \.evidence)
+        let term = termMatch.1.lowercased()
         let score = entryScore(number: number.token, term: termToken, meanings: meaningTokens, numberText: number.text)
         return VocabularyEntry(
             number: number.number,
             numberText: number.text,
-            term: termMatch.1.lowercased(),
-            meaning: meaning,
+            term: term,
+            meaning: OCRMeaningPieces.joined(pieces),
+            evidence: OCRRowEvidence(term: term, termEvidence: termToken.evidence, meaningPieces: pieces),
             score: score,
             columnIndex: columnIndex,
             centerY: number.token.centerY
@@ -328,10 +350,12 @@ enum OCRVocabularyFormatter {
         abs(token.centerY - number.centerY) + abs(token.minX - number.minX) * 0.3
     }
 
-    private static func nearestMeaningLine(
+    /// Printed meaning lines from the one nearest the headword down, each
+    /// left to right.
+    private static func meaningLinesFromNearest(
         in tokens: [NormalizedToken],
         to term: NormalizedToken
-    ) -> [NormalizedToken] {
+    ) -> [[NormalizedToken]] {
         let sorted = tokens.sorted {
             if $0.centerY != $1.centerY {
                 return $0.centerY > $1.centerY
@@ -356,7 +380,7 @@ enum OCRVocabularyFormatter {
         }) else {
             return []
         }
-        return lines[nearestIndex...].flatMap { line in
+        return lines[nearestIndex...].map { line in
             line.sorted { $0.minX < $1.minX }
         }
     }
@@ -471,10 +495,12 @@ enum OCRVocabularyFormatError: LocalizedError, Equatable {
 private final class NormalizedToken {
     let text: String
     let boundingBox: CGRect
+    let evidence: OCRTokenEvidence
 
-    init(text: String, boundingBox: CGRect) {
+    init(text: String, boundingBox: CGRect, evidence: OCRTokenEvidence) {
         self.text = text
         self.boundingBox = boundingBox
+        self.evidence = evidence
     }
 
     var minX: CGFloat { boundingBox.minX }
@@ -489,6 +515,7 @@ private struct VocabularyEntry {
     let numberText: String
     let term: String
     let meaning: String
+    let evidence: OCRRowEvidence
     let score: CGFloat
     let columnIndex: Int
     let centerY: CGFloat
