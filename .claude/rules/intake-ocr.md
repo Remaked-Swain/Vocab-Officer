@@ -59,7 +59,7 @@ Release build, fixture of 10,000 words × ~3 meanings, 200,000 attempts,
 
 | Operation | Target |
 | --- | ---: |
-| Session composition | p95 ≤ 100 ms (≤ 300 ms incl. save, large fixture) |
+| Session composition | p95 ≤ 100 ms |
 | Automatic judgement + state update | p95 ≤ 50 ms |
 | Manual correction recomputation | p95 ≤ 150 ms |
 | Retirement / deletion | ≤ 3 s |

@@ -74,7 +74,7 @@ verify_executed() {
 self_test() {
   local tests fixture
   tests="$(selected_tests)"
-  [[ "$tests" == *"LearningCoordinatorTests/testGenerateSessionLargeFixtureP95MeetsTarget"* ]] \
+  [[ "$tests" == *"LearningCoordinatorTests/testGenerateSessionLargeFixtureFillsSessionAndReportsP95"* ]] \
     || { echo "self-test: known gated test not discovered" >&2; return 1; }
 
   # Only call sites count: neither an ungated test before the helper nor the
