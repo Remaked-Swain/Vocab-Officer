@@ -48,6 +48,28 @@ paths:
   transcriptions (`doubt daut`) are left for the reviewer: a looser match
   would cut phrases like `credit card`. A bracketed token with Latin letters
   is never a meaning.
+- OCR keeps evidence beside its text (`OCRRowEvidence`, one per output
+  line): per-token Vision confidence, up to 3 `topCandidates` alternatives
+  plus readings that lost the tile vote, the mixed pass's differing reading
+  of a Latin span, the tile vote share, and where a meaning wrapped. A wrap
+  joins without a space only when the previous piece ends in a Hangul
+  syllable and the wrapped piece opens with a word from
+  `OCRMeaningPieces.wrapSuffixes` (`중요`/`하다` → `중요하다`); every such
+  join is listed as "자동 결합" with an undo, other spaces stay.
+- OCR review (`OCRReviewAnalyzer`, pure) lists likely errors with fixes;
+  each fix replaces one whole line and applies only while that line is
+  unchanged. Evidence is keyed by the line as OCR produced it, so an edited
+  line keeps only text checks. Headword: Hangul, digits, low confidence,
+  pass/vote disagreement, unknown spelling (port `OCRSpellChecking`, AppKit
+  impl, cached per headword), and a new headword one edit or confusable
+  glyphs (`rn/m`, `cl/d`, `1/l/i`, `0/o`) from a library headword (merge
+  preview). Meaning: wrap spaces, Latin/digits outside brackets, `.`/`·`
+  between Hangul words, unbalanced parentheses, low confidence, and a
+  meaning one syllable from the same headword's existing meaning. The
+  library index (`OCRLibraryIndex`: deletion keys + glyph skeletons) is
+  rebuilt off the main actor once per `vocabStoreRevision`; lookups never
+  scan the library. The review list only displays and applies fixes; it
+  has no source image or row table and never registers on its own.
 - One cached `PasteAnalysis` per text mutation; the parser streams lines
   without per-line regex.
 - Vocabulary payloads never enter repository files, fixtures or evidence.
@@ -65,6 +87,7 @@ Release build, fixture of 10,000 words × ~3 meanings, 200,000 attempts,
 | Retirement / deletion | ≤ 3 s |
 | Main-thread block during interaction | none > 100 ms |
 | 100-line paste parse / status update | p95 ≤ 10 ms / ≤ 150 ms |
+| 100-row OCR review analysis (10,000-word library index) | p95 ≤ 50 ms |
 | 100-row OCR fixture recall | ≥ 98 rows |
 
 ## Pitfalls

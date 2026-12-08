@@ -9,6 +9,11 @@ import Observation
 @Observable
 final class OCRReviewSession {
     private(set) var items: [OCRReviewItem] = []
+    /// Suspicions and automatic joins, prepared with `items` so a view
+    /// filters nothing while rendering.
+    private(set) var filteredItems: [OCRReviewItem] = []
+    private(set) var suspicionCount = 0
+    private(set) var autoJoinCount = 0
 
     @ObservationIgnored private var evidenceByLine: [String: OCRRowEvidence] = [:]
     @ObservationIgnored private var library = OCRLibraryIndex.empty
@@ -34,7 +39,7 @@ final class OCRReviewSession {
         analysis?.cancel()
         evidenceByLine = [:]
         latestText = ""
-        items = []
+        publish([])
     }
 
     func needsLibrary(at revision: Int) -> Bool {
@@ -55,7 +60,7 @@ final class OCRReviewSession {
         latestText = text
         analysis?.cancel()
         guard !text.isEmpty else {
-            items = []
+            publish([])
             return
         }
         let library = library
@@ -75,8 +80,15 @@ final class OCRReviewSession {
             let context = OCRReviewContext(evidenceByLine: evidenceByLine, library: library, spelling: spelling)
             let items = await Self.analyze(text, context: context)
             guard !Task.isCancelled else { return }
-            self.items = items
+            publish(items)
         }
+    }
+
+    private func publish(_ items: [OCRReviewItem]) {
+        self.items = items
+        filteredItems = items.filter(\.isShownWhenFiltered)
+        suspicionCount = items.filter(\.isSuspicion).count
+        autoJoinCount = items.filter { $0.kind == .autoJoinedWrap }.count
     }
 
     @concurrent

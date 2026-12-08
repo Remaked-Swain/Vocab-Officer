@@ -60,6 +60,12 @@ struct OCRReviewItem: Identifiable, Equatable, Sendable {
     var isSuspicion: Bool {
         kind != .autoJoinedWrap && kind != .newWordNearExisting
     }
+
+    /// Shown even when the list is filtered to suspicions: an automatic join
+    /// changed the text, so its undo must stay on screen.
+    var isShownWhenFiltered: Bool {
+        isSuspicion || kind == .autoJoinedWrap
+    }
 }
 
 /// What the analyzer knows beyond the text: the OCR evidence of each output

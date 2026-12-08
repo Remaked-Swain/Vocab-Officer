@@ -21,7 +21,11 @@ struct TodayIntakeView: View {
     }
 
     @Environment(\.modelContext) private var context
+    @Environment(\.vocabStoreRevision) private var storeRevision
     @State private var mode: IntakeMode = .paste
+    @State private var review = OCRReviewSession(spellChecker: AppKitOCRSpellChecker())
+    @State private var showsSuspicionsOnly = true
+    @State private var focusedReviewID: OCRReviewItem.ID?
     @State private var pastedText = ""
     @State private var pasteAnalysis = PasteAnalysis.empty
     @State private var drafts = (0..<20).map { _ in WordDraft() }
@@ -74,6 +78,7 @@ struct TodayIntakeView: View {
                     drafts = (0..<20).map { _ in WordDraft() }
                     message = nil
                     ocrSuspectedMissingNumbers = []
+                    review.reset()
                 } label: {
                     Label("입력 내용 비우기", systemImage: "eraser")
                 }
@@ -82,10 +87,18 @@ struct TodayIntakeView: View {
         }
         .onChange(of: pastedText) {
             updatePasteAnalysis()
+            if mode == .image {
+                review.textDidChange(pastedText)
+            }
+        }
+        .task(id: ReviewLibraryKey(storeRevision: storeRevision, isReviewing: mode == .image)) {
+            await loadReviewLibrary()
         }
         .onChange(of: mode) { _, newMode in
             if newMode != .image {
                 ocrSuspectedMissingNumbers = []
+            } else {
+                review.textDidChange(pastedText)
             }
             updatePasteAnalysis()
         }
@@ -112,6 +125,7 @@ struct TodayIntakeView: View {
                         }
                     }
                     intakeTextEditor(accessibilityLabel: "OCR 추출 결과 검수 입력창")
+                    reviewSection
                 }
                 .padding(10)
             }
@@ -125,6 +139,136 @@ struct TodayIntakeView: View {
         ) { result in
             handleImageImport(result)
         }
+    }
+
+    // MARK: OCR review
+
+    /// Review items never scroll on their own: the page keeps one scroll
+    /// container (the editor), so the list shows a window around the focused
+    /// item and moves with the keyboard.
+    private static let visibleReviewItemCount = 5
+
+    private var reviewItems: [OCRReviewItem] {
+        showsSuspicionsOnly ? review.filteredItems : review.items
+    }
+
+    private var focusedReviewIndex: Int? {
+        let items = reviewItems
+        guard !items.isEmpty else { return nil }
+        return focusedReviewID.flatMap { id in items.firstIndex { $0.id == id } } ?? 0
+    }
+
+    @ViewBuilder
+    private var reviewSection: some View {
+        let items = reviewItems
+        let focusedIndex = focusedReviewIndex
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                Text("검토 필요 항목 \(review.suspicionCount)개")
+                    .font(.headline)
+                if review.autoJoinCount > 0 {
+                    Text("자동 결합 \(review.autoJoinCount)개")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Toggle("의심 항목만", isOn: $showsSuspicionsOnly)
+                    .toggleStyle(.checkbox)
+                Spacer()
+                Button("이전", systemImage: "chevron.up") { moveReviewFocus(by: -1) }
+                    .keyboardShortcut("[", modifiers: .command)
+                    .help("이전 항목 (⌘[)")
+                    .disabled(items.count < 2)
+                Button("다음", systemImage: "chevron.down") { moveReviewFocus(by: 1) }
+                    .keyboardShortcut("]", modifiers: .command)
+                    .help("다음 항목 (⌘])")
+                    .disabled(items.count < 2)
+                Button("첫 제안 적용") {
+                    if let focusedIndex, let fix = items[focusedIndex].fixes.first {
+                        apply(fix, of: items[focusedIndex])
+                    }
+                }
+                .keyboardShortcut(.return, modifiers: [.command, .shift])
+                .help("선택한 항목의 첫 제안 적용 (⇧⌘Return)")
+                .disabled(focusedIndex.map { items[$0].fixes.isEmpty } ?? true)
+            }
+            if let focusedIndex {
+                let start = max(0, min(focusedIndex - 2, items.count - Self.visibleReviewItemCount))
+                let end = min(items.count, start + Self.visibleReviewItemCount)
+                ForEach(items[start..<end]) { item in
+                    reviewRow(item, isFocused: item.id == items[focusedIndex].id)
+                }
+                if items.count > Self.visibleReviewItemCount {
+                    Text("\(focusedIndex + 1) / \(items.count)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            } else if !pastedText.isEmpty {
+                Text("자동으로 찾은 의심 항목이 없습니다. 저장 전 원본과 대조하세요.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("OCR 검토 필요 항목")
+    }
+
+    private func reviewRow(_ item: OCRReviewItem, isFocused: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("\(item.lineNumber)줄")
+                .font(.body.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 52, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(item.field == .headword ? "표제어" : "뜻") · \(item.reason)")
+                    .font(.callout)
+                    .foregroundStyle(item.isSuspicion ? .primary : .secondary)
+                Text(item.excerpt)
+                    .font(.system(.body, design: .monospaced))
+            }
+            Spacer()
+            ForEach(item.fixes, id: \.label) { fix in
+                Button(item.kind == .autoJoinedWrap ? "되돌리기: \(fix.label)" : "적용: \(fix.label)") {
+                    apply(fix, of: item)
+                }
+            }
+        }
+        .padding(8)
+        .background(
+            isFocused ? AnyShapeStyle(.selection.opacity(0.25)) : AnyShapeStyle(.clear),
+            in: RoundedRectangle(cornerRadius: 8)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { focusedReviewID = item.id }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func moveReviewFocus(by offset: Int) {
+        let items = reviewItems
+        guard let index = focusedReviewIndex else { return }
+        focusedReviewID = items[(index + offset + items.count) % items.count].id
+    }
+
+    private func apply(_ fix: OCRReviewFix, of item: OCRReviewItem) {
+        guard let updated = OCRReviewAnalyzer.applying(fix, of: item, to: pastedText) else {
+            message = "\(item.lineNumber)번째 줄이 바뀌어 제안을 적용하지 않았습니다. 목록이 갱신되면 다시 시도하세요."
+            isError = true
+            return
+        }
+        pastedText = updated
+    }
+
+    /// Rebuilds the library index off the main actor only when the store
+    /// changed since the last build and the OCR review is showing.
+    private func loadReviewLibrary() async {
+        guard mode == .image, review.needsLibrary(at: storeRevision) else { return }
+        let revision = storeRevision
+        // A failed read keeps the previous index: review then misses only
+        // library matches, and the next store revision retries.
+        guard let index = try? await VocabLibraryReadModel.ocrReviewLibrary(in: context.container),
+              !Task.isCancelled else {
+            return
+        }
+        review.useLibrary(index, revision: revision)
     }
 
     private var pasteEntry: some View {
@@ -234,6 +378,7 @@ struct TodayIntakeView: View {
             pasteAnalysis = .empty
             drafts = (0..<20).map { _ in WordDraft() }
             ocrSuspectedMissingNumbers = []
+            review.reset()
         } catch {
             message = error.localizedDescription
             isError = true
@@ -329,6 +474,7 @@ struct TodayIntakeView: View {
                     let result = try await recognizeText(from: urls)
                     await MainActor.run {
                         ocrSuspectedMissingNumbers = result.suspectedMissingNumbers
+                        review.adopt(result)
                         pastedText = result.text
                         pasteAnalysis = analyzePaste(
                             result.text,
@@ -381,6 +527,11 @@ struct TodayIntakeView: View {
         }
         return result
     }
+}
+
+private struct ReviewLibraryKey: Equatable {
+    let storeRevision: Int
+    let isReviewing: Bool
 }
 
 private struct PasteAnalysis {

@@ -168,6 +168,21 @@ final class OCRReviewAnalyzerTests: XCTestCase {
         XCTAssertEqual(session.items, [])
     }
 
+    @MainActor
+    func testAutomaticJoinsStayInTheDefaultFilteredListAndAreCounted() async throws {
+        let session = OCRReviewSession(spellChecker: RecordingSpellChecker(), debounce: .zero)
+        session.adopt(OCRVocabularyFormattingResult(
+            text: "0001-issue-중요하다",
+            suspectedMissingNumbers: [],
+            rows: [row(term: "issue", pieces: [piece("중요"), piece("하다", wraps: true)])]
+        ))
+        try await waitUntil { !session.items.isEmpty }
+
+        XCTAssertEqual(session.filteredItems.map(\.kind), [.autoJoinedWrap])
+        XCTAssertEqual(session.autoJoinCount, 1)
+        XCTAssertEqual(session.suspicionCount, 0)
+    }
+
     // MARK: Performance
 
     func testHundredRowAnalysisWithTenThousandWordLibraryP95MeetsTarget() throws {
