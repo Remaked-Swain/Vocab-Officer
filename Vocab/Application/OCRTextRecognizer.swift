@@ -107,9 +107,13 @@ enum OCRTextRecognizer {
         try handler.perform([request])
         let roi = request.regionOfInterest
         return (request.results ?? []).compactMap { observation in
-            guard let candidate = observation.topCandidates(1).first else { return nil }
+            let candidates = observation.topCandidates(alternativeCandidateCount + 1)
+            guard let candidate = candidates.first else { return nil }
             let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
+            let alternatives = candidates.dropFirst()
+                .map { $0.string.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && $0 != text }
             // Observation points are normalized to the region in the oriented
             // image; map them back to upright full-image coordinates.
             let corners = [
@@ -132,13 +136,23 @@ enum OCRTextRecognizer {
             return RecognizedLine(
                 token: OCRTextToken(
                     text: text,
-                    boundingBox: CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+                    boundingBox: CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY),
+                    evidence: OCRTokenEvidence(
+                        confidence: candidate.confidence,
+                        alternatives: alternatives,
+                        otherPassReading: nil,
+                        voteShare: nil
+                    )
                 ),
                 confidence: candidate.confidence,
                 isUpright: corners[1].x > corners[0].x
             )
         }
     }
+
+    /// Vision's next-best readings kept per line as review evidence; a misread
+    /// headword's right reading is usually among the first few.
+    private static let alternativeCandidateCount = 3
 
     private static func flipped(_ region: CGRect) -> CGRect {
         CGRect(x: 1 - region.maxX, y: 1 - region.maxY, width: region.width, height: region.height)
@@ -164,6 +178,14 @@ struct RecognizedLine {
     let confidence: Float
     /// False when Vision read the line rotated 180°, i.e. its text is garbage.
     let isUpright: Bool
+
+    func with(_ evidence: OCRTokenEvidence) -> RecognizedLine {
+        RecognizedLine(
+            token: OCRTextToken(text: token.text, boundingBox: token.boundingBox, evidence: evidence),
+            confidence: confidence,
+            isUpright: isUpright
+        )
+    }
 }
 
 /// Upright lines of one region, and whether Vision misjudged its orientation,
@@ -283,10 +305,20 @@ enum OCRRecognitionMerger {
     ) -> [RecognizedLine] {
         let hangul = mixed.filter { containsHangul($0.token.text) }
         let mixedLatin = mixed.filter { !containsHangul($0.token.text) }
-        let keptLatin = latin.filter { line in
-            !containsHangul(line.token.text) &&
-                !hangul.contains { overlapRatio(line.token.boundingBox, $0.token.boundingBox) > 0.3 }
-        }
+        let keptLatin = latin
+            .filter { line in
+                !containsHangul(line.token.text) &&
+                    !hangul.contains { overlapRatio(line.token.boundingBox, $0.token.boundingBox) > 0.3 }
+            }
+            .map { line in
+                let mixedReading = mixedLatin.first {
+                    overlapRatio(line.token.boundingBox, $0.token.boundingBox) > 0.3
+                }?.token.text
+                guard let mixedReading, mixedReading != line.token.text else { return line }
+                var evidence = line.token.evidence
+                evidence.otherPassReading = mixedReading
+                return line.with(evidence)
+            }
         let unmatchedMixedLatin = mixedLatin.filter { line in
             !keptLatin.contains { overlapRatio(line.token.boundingBox, $0.token.boundingBox) > 0.3 }
         }
@@ -333,14 +365,43 @@ enum OCRRecognitionMerger {
                 let tally = tallies[line.token.text] ?? (0, 0)
                 tallies[line.token.text] = (tally.count + 1, tally.confidence + line.confidence)
             }
-            guard let winner = tallies.max(by: {
-                ($0.value.count, $0.value.confidence) < ($1.value.count, $1.value.confidence)
-            }) else {
+            let ranked = tallies.sorted {
+                ($0.value.count, $0.value.confidence) > ($1.value.count, $1.value.confidence)
+            }
+            guard let winner = ranked.first,
+                  let winningLine = group.first(where: { $0.token.text == winner.key }) else {
                 return nil
             }
-            let box = group.first { $0.token.text == winner.key }?.token.boundingBox ?? group[0].token.boundingBox
-            return OCRTextToken(text: winner.key, boundingBox: box)
+            return OCRTextToken(
+                text: winner.key,
+                boundingBox: winningLine.token.boundingBox,
+                evidence: votedEvidence(
+                    winningLine.token.evidence,
+                    winner: winner.value,
+                    losers: ranked.dropFirst().map(\.key),
+                    readingCount: group.count
+                )
+            )
         }
+    }
+
+    /// The winning line's evidence with the vote's agreement share; the
+    /// readings that lost the vote come first among the alternatives.
+    private static func votedEvidence(
+        _ base: OCRTokenEvidence,
+        winner: (count: Int, confidence: Float),
+        losers: [String],
+        readingCount: Int
+    ) -> OCRTokenEvidence {
+        var alternatives: [String] = []
+        for reading in losers + base.alternatives where !alternatives.contains(reading) {
+            alternatives.append(reading)
+        }
+        var evidence = base
+        evidence.alternatives = alternatives
+        evidence.confidence = winner.confidence / Float(winner.count)
+        evidence.voteShare = Double(winner.count) / Double(readingCount)
+        return evidence
     }
 
     /// Intersection area relative to the smaller box.
