@@ -63,7 +63,52 @@ enum OCRMeaningPieces {
         return pieces
     }
 
+    /// Pieces joined with a space, except where a printed line wrap split a
+    /// word before its Korean suffix (`중요` / `하다` → `중요하다`).
     static func joined(_ pieces: [OCRMeaningPiece]) -> String {
-        pieces.map(\.text).joined(separator: " ")
+        let wrapJoins = Set(wrapJoinIndices(in: pieces))
+        var text = ""
+        for (index, piece) in pieces.enumerated() {
+            if index > 0, !wrapJoins.contains(index) {
+                text += " "
+            }
+            text += piece.text
+        }
+        return text
+    }
+
+    /// Indices of pieces joined to the previous piece without a space. The
+    /// previous piece must end in a Hangul syllable (not a `,` closing an
+    /// item) and the wrapped piece must open with a closed list of suffixes
+    /// and endings, so real spaces such as `널리 알려진` survive.
+    static func wrapJoinIndices(in pieces: [OCRMeaningPiece]) -> [Int] {
+        pieces.indices.dropFirst().filter { index in
+            let piece = pieces[index]
+            guard piece.startsNewLine,
+                  let last = pieces[index - 1].text.unicodeScalars.last,
+                  isHangulSyllable(last) else {
+                return false
+            }
+            return wrapSuffixes.contains(leadingWord(of: piece.text))
+        }
+    }
+
+    /// Words that only continue the word before them when a meaning wraps
+    /// mid-word; a reviewer sees every join and can undo it.
+    static let wrapSuffixes: Set<String> = [
+        "하다", "한", "할", "함", "해", "하는", "하게", "하여", "하기", "했다",
+        "히", "되다", "된", "될", "됨", "되는", "되게",
+        "적", "적인", "적으로", "스럽다", "스러운", "스럽게", "스레",
+        "롭다", "로운", "롭게", "시키다", "시킨", "시키는",
+        "화", "화하다", "화된", "성", "감"
+    ]
+
+    private static func leadingWord(of text: String) -> String {
+        let word = text.prefix { !$0.isWhitespace && $0 != "," && $0 != "，" && $0 != "(" && $0 != "（" }
+        return String(word).trimmingCharacters(in: CharacterSet(charactersIn: ");）·."))
+    }
+
+    private static func isHangulSyllable(_ scalar: Unicode.Scalar) -> Bool {
+        (0xAC00...0xD7A3).contains(scalar.value)
     }
 }
