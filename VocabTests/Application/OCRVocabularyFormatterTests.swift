@@ -435,7 +435,7 @@ final class OCRVocabularyFormatterTests: XCTestCase {
         XCTAssertEqual(output, "0501-pill-알약")
     }
 
-    func testHundredRowFixtureRecoversAtLeastNinetyEightRows() throws {
+    func testHundredRowFixtureReproducesEveryRowExactly() throws {
         let output = try OCRVocabularyFormatter.formatPages([
             vocabularyPage(start: 501, rowCount: 20),
             vocabularyPage(start: 521, rowCount: 20),
@@ -443,11 +443,13 @@ final class OCRVocabularyFormatterTests: XCTestCase {
             vocabularyPage(start: 561, rowCount: 20),
             vocabularyPage(start: 581, rowCount: 20)
         ])
-        let rows = output.split(separator: "\n")
+        // The fixture is synthetic and deterministic, so any lost, garbled or
+        // duplicated row is a regression; "O"-misread numbers must normalize.
+        let expected = (501...600)
+            .map { String(format: "%04d", $0) + "-word-뜻\($0)" }
+            .joined(separator: "\n")
 
-        XCTAssertGreaterThanOrEqual(rows.count, 98)
-        XCTAssertTrue(rows.contains("0501-word-뜻501"), output)
-        XCTAssertTrue(rows.contains("0600-word-뜻600"), output)
+        XCTAssertEqual(output, expected)
     }
 
     func testDuplicateNumberCandidateDoesNotBlockBetterVocabularyRow() throws {
