@@ -15,7 +15,7 @@ DERIVED_DATA="$ROOT_DIR/performance-build"
 ACCEPTANCE_TESTS=(
   LearningCoordinatorTests/testPasteParserHandlesLargePastedTextWithHyphenatedTerms
   OCRVocabularyFormatterTests/testRecoversNoisyNumbersAndLooserRowAlignment
-  OCRVocabularyFormatterTests/testHundredRowFixtureRecoversAtLeastNinetyEightRows
+  OCRVocabularyFormatterTests/testHundredRowFixtureReproducesEveryRowExactly
 )
 
 # Prints Class/testName for each test function in $1 whose own body calls

@@ -87,8 +87,6 @@ Release build, fixture of 10,000 words × ~3 meanings, 200,000 attempts,
 | Retirement / deletion | ≤ 3 s |
 | Main-thread block during interaction | none > 100 ms |
 | 100-line paste parse / status update | p95 ≤ 10 ms / ≤ 150 ms |
-| 100-row OCR review analysis (10,000-word library index) | p95 ≤ 50 ms |
-| 100-row OCR fixture recall | ≥ 98 rows |
 
 ## Pitfalls
 

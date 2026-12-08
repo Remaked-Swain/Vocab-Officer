@@ -21,11 +21,13 @@ one explicitly when a change affects its area without touching those paths.
 ## Workflow
 
 1. Check `git status --short`; preserve unrelated changes. A change that
-   edits files is one work unit, mapped 1:1:1 to an issue, a branch off
-   `develop` and a PR. Before the first edit, register its issue (observed
-   vs expected behavior) or reuse the open issue it belongs to, and switch
-   to that issue's branch. Never edit on `develop` or `main`, and never
-   split one unit into separate or stacked branches and PRs.
+   edits files is one work unit, mapped 1:1:1 to an issue, a branch and a
+   PR. The branch starts from `develop`, or from another unit's branch when
+   it builds on that unit (a stacked PR targeting that branch). Before the
+   first edit, register its issue (observed vs expected behavior) or reuse
+   the open issue it belongs to, and switch to that issue's branch. Never
+   edit on `develop` or `main`, and never split one unit into several
+   branches and PRs.
 2. Before tests, review the change for time/space complexity, cache lifetime,
    architecture direction, SOLID and readability. Performance and readability
    are acceptance criteria for every change.
@@ -39,7 +41,7 @@ one explicitly when a change affects its area without touching those paths.
    A new, changed or removed convention from the user goes through the
    `convention` skill.
 6. Commit each logical change separately on the unit's branch, then open
-   its PR to `develop`, closing its issue.
+   its PR to the branch it started from, closing its issue.
 7. Every reply to the user (chat answers, summaries, questions, next-step
    recaps and buttons) and every issue and PR title and body is written in
    Korean; keep code identifiers, commands, paths and quoted output as they
