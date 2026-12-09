@@ -65,7 +65,9 @@ paths:
   space before it, and the space after it when a `wrapSuffixes` word
   follows (`주저(躊躇) 하다` → `주저하다`). Each removal stays in evidence
   and is listed with an undo restoring the hanja. Ordering `zh-Hant` into
-  the Korean pass ruins Hangul; hanja outside parentheses stay junk.
+  the Korean pass ruins Hangul. Hanja outside parentheses come back as
+  plausible Hangul (`明示` → `배치`) that cannot be removed safely, so
+  review flags them as unstable readings (below).
 - OCR review (`OCRReviewAnalyzer`, pure) lists likely errors with fixes;
   each fix replaces one whole line and applies only while that line is
   unchanged. Evidence is keyed by the line as OCR produced it, so an edited
@@ -76,12 +78,17 @@ paths:
   `cl/d`, `1/l/i`, `0/o`, `h/fl`) are spell-checked first, then near
   library headwords and the checker's guesses (`howing` → `flowing`, never
   `tlowing`). Evidence never questions a known word (`specify` →
-  `specity`). Notices the reviewer confirms away ([확인], kept per kind
-  and line text until the line changes): a headword already in the
-  library (meanings merge) and a correctly spelled new headword one edit
-  or confusable glyphs from a library headword, offering it as a fix.
-  Automatic changes (wrap joins, removed hanja) are also confirmable.
-  Meaning: wrap spaces, Latin/digits
+  `specity`). Notices: a headword already in the library (meanings merge)
+  and a correctly spelled new headword one edit or confusable glyphs from
+  a library headword, offering it as a fix. Every item, suspicion or not,
+  can be confirmed away ([확인], kept per kind, line text and excerpt until
+  the line changes, so one confirmation never hides a sibling item);
+  heuristics flag correct text too. Deleting a flagged word removes only a
+  whole word, never part of a longer one. Meaning: unstable readings
+  (a Hangul word most of Vision's alternative readings disagree with,
+  dropping one character still agreeing; about 5% of words on the clean
+  reference page, and every junk word from out-of-parenthesis hanja on the
+  synthetic page), offering to delete the word; wrap spaces, Latin/digits
   outside brackets, unbalanced parentheses, low confidence, and a meaning
   one syllable from the same headword's existing meaning; `.`/`·` are read
   reliably and never flagged. The library index (`OCRLibraryIndex`:

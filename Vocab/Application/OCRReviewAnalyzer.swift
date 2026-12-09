@@ -38,6 +38,9 @@ struct OCRReviewItem: Identifiable, Equatable, Sendable {
         case confusableGlyphs
         case unknownSpelling
         case lowConfidence
+        /// A word Vision's alternatives all read differently, e.g. junk
+        /// printed for hanja outside parentheses.
+        case unstableReading
         case wrapSpace
         case strayLatinOrDigit
         case unbalancedParenthesis
@@ -71,21 +74,15 @@ struct OCRReviewItem: Identifiable, Equatable, Sendable {
         !isAutomaticChange && kind != .newWordNearExisting && kind != .existingWord
     }
 
-    /// Whether the reviewer can confirm the item away without editing the
-    /// line. Suspicions leave only when the line is fixed or no longer
-    /// suspicious.
-    var isDismissible: Bool {
-        !isSuspicion
-    }
-
-    /// Identifies a dismissal across line moves: the same kind on the same
-    /// line text stays confirmed, and editing the line asks again.
+    /// Identifies a dismissal across line moves: the same item on the same
+    /// line text stays confirmed, and editing the line asks again. The
+    /// excerpt keeps two items of one kind on a line apart.
     var dismissalKey: String {
-        Self.dismissalKey(kind: kind, line: line)
+        Self.dismissalKey(kind: kind, line: line, excerpt: excerpt)
     }
 
-    static func dismissalKey(kind: Kind, line: String) -> String {
-        "\(kind.rawValue)|\(line)"
+    static func dismissalKey(kind: Kind, line: String, excerpt: String) -> String {
+        "\(kind.rawValue)|\(line)|\(excerpt)"
     }
 }
 
@@ -362,6 +359,12 @@ enum OCRReviewAnalyzer {
             for piece in lowPieces {
                 add(.lowConfidence, "인식 신뢰도가 낮습니다(\(Int((piece.evidence.confidence ?? 0) * 100))%).", excerpt: piece.text)
             }
+            for word in unstableWords(in: pieces) {
+                let fixes = removingWord(word, from: meanings).map { remaining in
+                    [OCRReviewFix(label: "\(word) 지우기", replacementLine: line.replacingMeanings(with: remaining))]
+                } ?? []
+                items.append(item(line, .meaning, .unstableReading, "인식 결과가 엇갈립니다. 괄호 밖 한자나 흐린 글자였을 수 있습니다.", excerpt: word, fixes: fixes))
+            }
         } else {
             for (before, after) in suffixSpacePairs(in: meanings) {
                 add(.wrapSpace, "어미 앞 공백이 줄바꿈에서 생겼을 수 있습니다.", excerpt: "\(before) \(after)", replacing: "\(before) \(after)", with: before + after)
@@ -377,6 +380,82 @@ enum OCRReviewAnalyzer {
             add(.nearExistingMeaning, "기존 뜻 '\(existing)'과 한 글자 다릅니다.", excerpt: new, replacing: new, with: existing)
         }
         return items
+    }
+
+    private static let readingSeparators = CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",，;()（）[]·•."))
+
+    private static func readingTokens(in text: String) -> [String] {
+        text.components(separatedBy: readingSeparators).filter { !$0.isEmpty }
+    }
+
+    /// Hangul words most of Vision's other readings of the line disagree
+    /// with. Hanja outside parentheses come back as plausible Hangul that
+    /// changes from reading to reading (`明示` as `배치` / `배지` / `배기`),
+    /// while printed Hangul repeats, at most with a character dropped
+    /// (`다루다` / `다루`). A clean reference page flags a few genuinely
+    /// ambiguous words too, which the reviewer confirms away.
+    private static func unstableWords(in pieces: [OCRMeaningPiece]) -> [String] {
+        var words: [String] = []
+        for piece in pieces where !piece.evidence.alternatives.isEmpty {
+            let readings = piece.evidence.alternatives.map { readingTokens(in: $0) }
+            for word in readingTokens(in: piece.text) where !words.contains(word) {
+                guard word.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) else { continue }
+                let disagreeing = readings.filter { tokens in
+                    !tokens.contains { $0 == word || isOneDeletion($0, of: word) }
+                }
+                if disagreeing.count * 2 > readings.count {
+                    words.append(word)
+                }
+            }
+        }
+        return words
+    }
+
+    /// Whether `shorter` is `word` with one character dropped.
+    private static func isOneDeletion(_ shorter: String, of word: String) -> Bool {
+        guard shorter.count + 1 == word.count else { return false }
+        var remaining = Substring(shorter)
+        var skipped = false
+        for character in word {
+            if remaining.first == character {
+                remaining = remaining.dropFirst()
+            } else if skipped {
+                return false
+            } else {
+                skipped = true
+            }
+        }
+        return remaining.isEmpty
+    }
+
+    /// The meanings without `word`: a whole comma item goes with its comma,
+    /// a whole word inside an item with one space beside it; nil when the
+    /// word only occurs inside longer words (`배치하다`, `가배치`).
+    static func removingWord(_ word: String, from meanings: String) -> String? {
+        var items = meanings.components(separatedBy: ", ")
+        if let index = items.firstIndex(of: word) {
+            items.remove(at: index)
+            return items.joined(separator: ", ")
+        }
+        func isBoundary(_ index: String.Index) -> Bool {
+            meanings[index].unicodeScalars.allSatisfy(readingSeparators.contains)
+        }
+        var searchStart = meanings.startIndex
+        while let range = meanings.range(of: word, range: searchStart..<meanings.endIndex) {
+            searchStart = range.upperBound
+            let opensWord = range.lowerBound == meanings.startIndex || isBoundary(meanings.index(before: range.lowerBound))
+            let closesWord = range.upperBound == meanings.endIndex || isBoundary(range.upperBound)
+            guard opensWord, closesWord else { continue }
+            var lower = range.lowerBound
+            var upper = range.upperBound
+            if lower > meanings.startIndex, meanings[meanings.index(before: lower)] == " " {
+                lower = meanings.index(before: lower)
+            } else if upper < meanings.endIndex, meanings[upper] == " " {
+                upper = meanings.index(after: upper)
+            }
+            return meanings.replacingCharacters(in: lower..<upper, with: "")
+        }
+        return nil
     }
 
     /// Without evidence, only suffixes that are never separate words in a

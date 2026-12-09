@@ -232,12 +232,10 @@ struct TodayIntakeView: View {
                     apply(fix, of: item)
                 }
             }
-            if item.isDismissible {
-                Button("확인") {
-                    review.dismiss(item)
-                }
-                .help("확인했으면 목록에서 지웁니다")
+            Button("확인") {
+                review.dismiss(item)
             }
+            .help("확인했으면 목록에서 지웁니다")
         }
         .padding(8)
         .background(
@@ -270,7 +268,8 @@ struct TodayIntakeView: View {
         if item.kind == .newWordNearExisting {
             // Choosing the existing word is the confirmation; its merge
             // notice would only ask again.
-            review.dismiss(kind: .existingWord, line: fix.replacementLine)
+            // The notice's excerpt is the new headword, i.e. the fix label.
+            review.dismiss(kind: .existingWord, line: fix.replacementLine, excerpt: fix.label)
         }
         pastedText = updated
     }

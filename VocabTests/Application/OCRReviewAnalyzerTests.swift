@@ -140,7 +140,6 @@ final class OCRReviewAnalyzerTests: XCTestCase {
             .first { $0.kind == .newWordNearExisting }
 
         XCTAssertEqual(merge?.isSuspicion, false)
-        XCTAssertEqual(merge?.isDismissible, true)
         XCTAssertEqual(merge?.fixes.map(\.replacementLine), ["word\t병동"])
     }
 
@@ -150,7 +149,7 @@ final class OCRReviewAnalyzerTests: XCTestCase {
         let items = analyze("model\t모형", library: library, spelling: ["model": .init(isKnown: true, guesses: [])])
 
         XCTAssertEqual(items.map(\.kind), [.existingWord])
-        XCTAssertEqual(items.first?.isDismissible, true)
+        XCTAssertEqual(items.first?.isSuspicion, false)
         XCTAssertEqual(analyze("adopt\t채택하다", spelling: ["adopt": .init(isKnown: true, guesses: [])]), [])
     }
 
@@ -187,9 +186,51 @@ final class OCRReviewAnalyzerTests: XCTestCase {
         let item = try XCTUnwrap(analyze(line, evidence: [line: rowEvidence]).first { $0.kind == .removedHanja })
 
         XCTAssertTrue(item.isAutomaticChange)
-        XCTAssertTrue(item.isDismissible)
         let undo = try XCTUnwrap(item.fixes.first)
         XCTAssertEqual(OCRReviewAnalyzer.applying(undo, of: item, to: line), "0001-specify-명시하다(明示), 지정하다")
+    }
+
+    func testWordEveryOtherReadingChangesIsFlaggedWithARemovalFix() throws {
+        let line = "0001-specify-명시하다 배치, 지정하다"
+        var evidence = OCRTokenEvidence.none
+        evidence.alternatives = ["명시하다 배지, 지정하다", "명시하다 배기, 지정하다"]
+        let rowEvidence = OCRRowEvidence(
+            term: "specify",
+            termEvidence: .none,
+            meaningPieces: [OCRMeaningPiece(text: "명시하다 배치, 지정하다", startsNewLine: false, evidence: evidence)]
+        )
+
+        let items = analyze(line, evidence: [line: rowEvidence]).filter { $0.kind == .unstableReading }
+
+        XCTAssertEqual(items.map(\.excerpt), ["배치"], "words every reading repeats stay quiet")
+        XCTAssertTrue(analyze(
+            "handle\t다루다",
+            evidence: ["handle\t다루다": OCRRowEvidence(
+                term: "handle",
+                termEvidence: .none,
+                meaningPieces: [OCRMeaningPiece(
+                    text: "다루다",
+                    startsNewLine: false,
+                    evidence: OCRTokenEvidence(confidence: 0.5, alternatives: ["다루", "다다", "요합하다"], otherPassReading: nil, voteShare: nil)
+                )]
+            )]
+        ).isEmpty, "readings that only drop a character agree")
+        let item = try XCTUnwrap(items.first)
+        XCTAssertTrue(item.isSuspicion)
+        XCTAssertEqual(OCRReviewAnalyzer.applying(try XCTUnwrap(item.fixes.first), of: item, to: line), "0001-specify-명시하다, 지정하다")
+    }
+
+    func testRemovingAWordDropsAWholeItemWithItsComma() {
+        XCTAssertEqual(OCRReviewAnalyzer.removingWord("뭣", from: "뭣, 발행하다"), "발행하다")
+        XCTAssertEqual(OCRReviewAnalyzer.removingWord("매해", from: "토론 매해 논쟁"), "토론 논쟁")
+        XCTAssertNil(OCRReviewAnalyzer.removingWord("없음", from: "토론"))
+    }
+
+    func testRemovingAWordNeverCutsALongerWord() {
+        XCTAssertEqual(OCRReviewAnalyzer.removingWord("배치", from: "명시 배치하다 배치"), "명시 배치하다")
+        XCTAssertNil(OCRReviewAnalyzer.removingWord("배치", from: "가배치 x"))
+        XCTAssertEqual(OCRReviewAnalyzer.removingWord("배치", from: "명시하다 배치, 지정하다"), "명시하다, 지정하다")
+        XCTAssertEqual(OCRReviewAnalyzer.removingWord("배치", from: "배치 명시"), "명시")
     }
 
     func testUnjoinedWrapBetweenHangulWordsIsSuggestedForJoining() throws {
@@ -281,6 +322,28 @@ final class OCRReviewAnalyzerTests: XCTestCase {
         XCTAssertEqual(session.items.map(\.kind), [.autoJoinedWrap])
         XCTAssertEqual(session.automaticChangeCount, 1)
         XCTAssertEqual(session.reviewCount, 0)
+    }
+
+    @MainActor
+    func testDismissingOneItemKeepsAnotherOfTheSameKindOnItsLine() async throws {
+        let line = "0001-specify-명시하다 배치, 뭣"
+        let piece = OCRMeaningPiece(
+            text: "명시하다 배치, 뭣",
+            startsNewLine: false,
+            evidence: OCRTokenEvidence(confidence: 0.5, alternatives: ["명시하다 배지, 캠뭣", "명시하다 배기, 명뭣"], otherPassReading: nil, voteShare: nil)
+        )
+        let session = OCRReviewSession(spellChecker: RecordingSpellChecker(), debounce: .zero)
+        session.adopt(OCRVocabularyFormattingResult(
+            text: line,
+            suspectedMissingNumbers: [],
+            rows: [OCRRowEvidence(term: "specify", termEvidence: .none, meaningPieces: [piece])]
+        ))
+        try await waitUntil { session.items.count == 2 }
+        XCTAssertEqual(session.items.map(\.excerpt), ["배치", "뭣"])
+
+        session.dismiss(try XCTUnwrap(session.items.first))
+
+        XCTAssertEqual(session.items.map(\.excerpt), ["뭣"])
     }
 
     @MainActor

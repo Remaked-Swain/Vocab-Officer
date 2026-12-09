@@ -47,17 +47,18 @@ final class OCRReviewSession {
         publish()
     }
 
-    /// The reviewer confirmed a notice or an automatic change; it stays away
-    /// until its line changes.
+    /// The reviewer checked the item and kept the line as it is, fixed or
+    /// not; it stays away until its line changes. Every kind can be
+    /// confirmed, because heuristics such as unstable readings also flag
+    /// correct text.
     func dismiss(_ item: OCRReviewItem) {
-        guard item.isDismissible else { return }
-        dismiss(kind: item.kind, line: item.line)
+        dismiss(kind: item.kind, line: item.line, excerpt: item.excerpt)
     }
 
     /// Confirms in advance an item a reviewer's own fix will raise, such as
     /// the "already in the library" notice after choosing an existing word.
-    func dismiss(kind: OCRReviewItem.Kind, line: String) {
-        dismissedKeys.insert(OCRReviewItem.dismissalKey(kind: kind, line: line))
+    func dismiss(kind: OCRReviewItem.Kind, line: String, excerpt: String) {
+        dismissedKeys.insert(OCRReviewItem.dismissalKey(kind: kind, line: line, excerpt: excerpt))
         publish()
     }
 
