@@ -15,6 +15,8 @@ struct OCRTokenEvidence: Equatable, Sendable {
     /// Share of tile readings that agreed with the chosen text (1 is
     /// unanimous); nil when the page was not re-read in tiles.
     var voteShare: Double?
+    /// Hanja glosses removed from the text, which review lists with an undo.
+    var removedHanja: [OCRRemovedHanja] = []
 
     static let none = OCRTokenEvidence(confidence: nil, alternatives: [], otherPassReading: nil, voteShare: nil)
 }
@@ -102,6 +104,11 @@ enum OCRMeaningPieces {
         "롭다", "로운", "롭게", "시키다", "시킨", "시키는",
         "화", "화하다", "화된", "성", "감"
     ]
+
+    /// Whether `text` opens with a word that only continues the one before it.
+    static func opensWithWrapSuffix(_ text: String) -> Bool {
+        wrapSuffixes.contains(leadingWord(of: text))
+    }
 
     private static func leadingWord(of text: String) -> String {
         let word = text.prefix { !$0.isWhitespace && $0 != "," && $0 != "，" && $0 != "(" && $0 != "（" }

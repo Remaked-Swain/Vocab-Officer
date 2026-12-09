@@ -26,24 +26,32 @@ struct OCRReviewItem: Identifiable, Equatable, Sendable {
     }
 
     enum Kind: String, Equatable, Sendable {
-        /// Informational: a wrap was joined without a space automatically.
+        /// Automatic: a wrap was joined without a space.
         case autoJoinedWrap
-        /// Informational: the headword is new but close to an existing one.
+        /// Automatic: a parenthesized hanja gloss was removed.
+        case removedHanja
+        /// Notice: a correctly spelled new headword is close to an existing one.
         case newWordNearExisting
+        /// Notice: the headword is already in the library; meanings merge.
+        case existingWord
         case hangulInHeadword
         case confusableGlyphs
         case unknownSpelling
-        case readingDisagreement
         case lowConfidence
+        /// A word Vision's alternatives all read differently, e.g. junk
+        /// printed for hanja outside parentheses.
+        case unstableReading
         case wrapSpace
         case strayLatinOrDigit
-        case misreadComma
         case unbalancedParenthesis
         case nearExistingMeaning
     }
 
     /// 1-based line in the review text.
     let lineNumber: Int
+    /// The line's headword, which locates the item for the reviewer without
+    /// counting lines.
+    let term: String
     let field: Field
     let kind: Kind
     let reason: String
@@ -55,16 +63,26 @@ struct OCRReviewItem: Identifiable, Equatable, Sendable {
 
     var id: String { "\(lineNumber)|\(kind.rawValue)|\(excerpt)" }
 
-    /// A likely recognition error, as opposed to a note on an automatic join
-    /// or a merge preview.
-    var isSuspicion: Bool {
-        kind != .autoJoinedWrap && kind != .newWordNearExisting
+    /// A change OCR made on its own, listed so it can be undone.
+    var isAutomaticChange: Bool {
+        kind == .autoJoinedWrap || kind == .removedHanja
     }
 
-    /// Shown even when the list is filtered to suspicions: an automatic join
-    /// changed the text, so its undo must stay on screen.
-    var isShownWhenFiltered: Bool {
-        isSuspicion || kind == .autoJoinedWrap
+    /// A likely recognition error, as opposed to an automatic change or a
+    /// notice about the library.
+    var isSuspicion: Bool {
+        !isAutomaticChange && kind != .newWordNearExisting && kind != .existingWord
+    }
+
+    /// Identifies a dismissal across line moves: the same item on the same
+    /// line text stays confirmed, and editing the line asks again. The
+    /// excerpt keeps two items of one kind on a line apart.
+    var dismissalKey: String {
+        Self.dismissalKey(kind: kind, line: line, excerpt: excerpt)
+    }
+
+    static func dismissalKey(kind: Kind, line: String, excerpt: String) -> String {
+        "\(kind.rawValue)|\(line)|\(excerpt)"
     }
 }
 
@@ -92,8 +110,6 @@ enum OCRReviewAnalyzer {
     /// Vision's accurate model reports 1.0, 0.5 or 0.3 for most lines; the
     /// lowest band is where misreads cluster.
     static let lowConfidenceThreshold: Float = 0.4
-    /// Fewer than three of four tile readings agreeing is a contested read.
-    static let contestedVoteShare = 0.75
     static let maximumFixes = 3
 
     static func headwords(in text: String) -> [String] {
@@ -118,6 +134,18 @@ enum OCRReviewAnalyzer {
         guard lines.indices.contains(index), lines[index] == item.line else { return nil }
         lines[index] = fix.replacementLine
         return lines.joined(separator: "\n")
+    }
+
+    /// Where the item's line sits in the text, in UTF-16 units for the
+    /// editor to select and show; nil when that line changed since the item
+    /// was computed. Splits exactly as `applying` does, so CRLF text agrees.
+    /// Linear in the text, run once per reveal.
+    static func lineRange(of item: OCRReviewItem, in text: String) -> NSRange? {
+        let lines = text.components(separatedBy: "\n")
+        let index = item.lineNumber - 1
+        guard lines.indices.contains(index), lines[index] == item.line else { return nil }
+        let location = lines[..<index].reduce(0) { $0 + $1.utf16.count + 1 }
+        return NSRange(location: location, length: item.line.utf16.count)
     }
 
     // MARK: Lines
@@ -178,40 +206,60 @@ enum OCRReviewAnalyzer {
         if term.contains(where: \.isNumber) {
             add(.confusableGlyphs, "표제어에 숫자가 있습니다. 0/O, 1/l 같은 혼동 글자인지 확인하세요.", fixes: confusableVariants(of: term))
         }
-        if let evidence {
-            let termEvidence = evidence.termEvidence
-            if let other = termEvidence.otherPassReading.flatMap(normalizedTerm), other != term {
-                add(.readingDisagreement, "두 인식 결과가 다릅니다: \(other)", fixes: [other])
-            } else if let share = termEvidence.voteShare, share < contestedVoteShare {
-                add(.readingDisagreement, "타일별 인식 결과가 엇갈립니다.", fixes: termEvidence.alternatives.compactMap(normalizedTerm))
-            }
-            if let confidence = termEvidence.confidence, confidence < lowConfidenceThreshold {
-                add(.lowConfidence, "인식 신뢰도가 낮습니다(\(Int(confidence * 100))%).", fixes: termEvidence.alternatives.compactMap(normalizedTerm))
-            }
+        if isInLibrary {
+            add(.existingWord, "이미 단어장에 있는 단어입니다. 새 뜻만 합쳐집니다.", fixes: [])
+            return items
         }
-        if !isInLibrary {
-            let near = context.library.nearHeadwords(of: term)
-            if !isKnownSpelling {
-                add(.unknownSpelling, "사전에 없는 철자입니다.", fixes: spellingFixes(for: term, evidence: evidence, near: near, context: context))
-            }
-            if let existing = near.first {
-                add(.newWordNearExisting, "새 단어로 등록됩니다. 비슷한 기존 단어: \(existing)", fixes: near)
-            }
+        let near = context.library.nearHeadwords(of: term)
+        if !isKnownSpelling {
+            // Vision's evidence only feeds the fixes of a misspelled word: its
+            // alternatives for a correct word are misreads of it (`specify` →
+            // `specity`), and an unchecked one is never offered (`tlowing`).
+            add(.unknownSpelling, unknownSpellingReason(evidence?.termEvidence), fixes: spellingFixes(for: term, evidence: evidence, near: near, context: context))
+        } else if let existing = near.first {
+            add(.newWordNearExisting, "새 단어로 등록됩니다. 비슷한 기존 단어: \(existing)", fixes: near)
         }
         return items
     }
 
-    /// Likely right readings of a misspelled headword: Vision's alternatives
-    /// and confusable-glyph variants that are known spellings or library
-    /// headwords, then near library headwords, then the spell checker.
+    private static func unknownSpellingReason(_ evidence: OCRTokenEvidence?) -> String {
+        guard let confidence = evidence?.confidence, confidence < lowConfidenceThreshold else {
+            return "사전에 없는 철자입니다."
+        }
+        return "사전에 없는 철자입니다. 인식 신뢰도도 낮습니다(\(Int(confidence * 100))%)."
+    }
+
+    /// Readings worth spell-checking for a misspelled headword: Vision's
+    /// alternatives, the other pass's reading and confusable-glyph variants.
+    static func readingCandidates(of term: String, evidence: OCRTokenEvidence?) -> [String] {
+        let vision = ((evidence?.alternatives ?? []) + [evidence?.otherPassReading].compactMap { $0 }).compactMap(normalizedTerm)
+        var candidates: [String] = []
+        for candidate in vision + confusableVariants(of: term) where candidate != term && !candidates.contains(candidate) {
+            candidates.append(candidate)
+        }
+        return candidates
+    }
+
+    /// Reading candidates of every misspelled headword in the text, for the
+    /// spell checker to judge before analysis offers any of them.
+    static func readingCandidates(in text: String, context: OCRReviewContext) -> [String] {
+        parsedLines(in: text).flatMap { line -> [String] in
+            let term = line.term.lowercased()
+            guard context.spelling[term]?.isKnown == false, !context.library.contains(term) else { return [] }
+            return readingCandidates(of: term, evidence: context.evidenceByLine[line.text]?.termEvidence)
+        }
+    }
+
+    /// Likely right readings of a misspelled headword, every one a library
+    /// headword or a known spelling: checked reading candidates, then near
+    /// library headwords, then the spell checker's guesses.
     private static func spellingFixes(
         for term: String,
         evidence: OCRRowEvidence?,
         near: [String],
         context: OCRReviewContext
     ) -> [String] {
-        let readings = (evidence?.termEvidence.alternatives ?? []).compactMap(normalizedTerm) + confusableVariants(of: term)
-        let plausible = readings.filter { reading in
+        let plausible = readingCandidates(of: term, evidence: evidence?.termEvidence).filter { reading in
             context.library.contains(reading) || context.spelling[reading]?.isKnown == true
         }
         return plausible + near + (context.spelling[term]?.guesses.map { $0.lowercased() } ?? [])
@@ -220,7 +268,8 @@ enum OCRReviewAnalyzer {
     /// Headwords obtained by swapping one confusable glyph group.
     static func confusableVariants(of term: String) -> [String] {
         let swaps: [(String, String)] = [
-            ("rn", "m"), ("m", "rn"), ("cl", "d"), ("vv", "w"),
+            // `fl` merges into `h` at small sizes (`flowing` read as `howing`).
+            ("rn", "m"), ("m", "rn"), ("cl", "d"), ("vv", "w"), ("h", "fl"),
             ("1", "l"), ("l", "i"), ("i", "l"), ("0", "o"), ("5", "s")
         ]
         var variants: [String] = []
@@ -296,9 +345,25 @@ enum OCRReviewAnalyzer {
                     add(.wrapSpace, "줄바꿈 자리의 공백이 단어를 나눴을 수 있습니다.", excerpt: "\(before) \(after)", replacing: "\(before) \(after)", with: before + after)
                 }
             }
+            var listedHanja: Set<String> = []
+            for removal in pieces.flatMap(\.evidence.removedHanja) where listedHanja.insert("\(removal.preceding)(\(removal.hanja))").inserted {
+                let gloss = "(\(removal.hanja))"
+                let reason = "한자 괄호를 지웠습니다: \(gloss)"
+                if removal.preceding.isEmpty {
+                    add(.removedHanja, reason, excerpt: gloss)
+                } else {
+                    add(.removedHanja, reason, excerpt: removal.preceding, replacing: removal.preceding, with: removal.preceding + gloss)
+                }
+            }
             let lowPieces = pieces.filter { ($0.evidence.confidence ?? 1) < lowConfidenceThreshold }
             for piece in lowPieces {
                 add(.lowConfidence, "인식 신뢰도가 낮습니다(\(Int((piece.evidence.confidence ?? 0) * 100))%).", excerpt: piece.text)
+            }
+            for word in unstableWords(in: pieces) {
+                let fixes = removingWord(word, from: meanings).map { remaining in
+                    [OCRReviewFix(label: "\(word) 지우기", replacementLine: line.replacingMeanings(with: remaining))]
+                } ?? []
+                items.append(item(line, .meaning, .unstableReading, "인식 결과가 엇갈립니다. 괄호 밖 한자나 흐린 글자였을 수 있습니다.", excerpt: word, fixes: fixes))
             }
         } else {
             for (before, after) in suffixSpacePairs(in: meanings) {
@@ -308,10 +373,6 @@ enum OCRReviewAnalyzer {
         if let stray = strayLatinOrDigits(in: meanings) {
             add(.strayLatinOrDigit, "뜻에 영문자나 숫자가 섞여 있습니다.", excerpt: stray)
         }
-        for misread in misreadCommas(in: meanings) {
-            let fixed = misread.replacingOccurrences(of: #"\s*[.·]\s*"#, with: ", ", options: .regularExpression)
-            add(.misreadComma, "쉼표가 마침표나 가운뎃점으로 인식됐을 수 있습니다.", excerpt: misread, replacing: misread, with: fixed)
-        }
         if !hasBalancedParentheses(meanings) {
             add(.unbalancedParenthesis, "괄호 짝이 맞지 않습니다.", excerpt: meanings)
         }
@@ -319,6 +380,82 @@ enum OCRReviewAnalyzer {
             add(.nearExistingMeaning, "기존 뜻 '\(existing)'과 한 글자 다릅니다.", excerpt: new, replacing: new, with: existing)
         }
         return items
+    }
+
+    private static let readingSeparators = CharacterSet.whitespaces.union(CharacterSet(charactersIn: ",，;()（）[]·•."))
+
+    private static func readingTokens(in text: String) -> [String] {
+        text.components(separatedBy: readingSeparators).filter { !$0.isEmpty }
+    }
+
+    /// Hangul words most of Vision's other readings of the line disagree
+    /// with. Hanja outside parentheses come back as plausible Hangul that
+    /// changes from reading to reading (`明示` as `배치` / `배지` / `배기`),
+    /// while printed Hangul repeats, at most with a character dropped
+    /// (`다루다` / `다루`). A clean reference page flags a few genuinely
+    /// ambiguous words too, which the reviewer confirms away.
+    private static func unstableWords(in pieces: [OCRMeaningPiece]) -> [String] {
+        var words: [String] = []
+        for piece in pieces where !piece.evidence.alternatives.isEmpty {
+            let readings = piece.evidence.alternatives.map { readingTokens(in: $0) }
+            for word in readingTokens(in: piece.text) where !words.contains(word) {
+                guard word.unicodeScalars.contains(where: { (0xAC00...0xD7A3).contains($0.value) }) else { continue }
+                let disagreeing = readings.filter { tokens in
+                    !tokens.contains { $0 == word || isOneDeletion($0, of: word) }
+                }
+                if disagreeing.count * 2 > readings.count {
+                    words.append(word)
+                }
+            }
+        }
+        return words
+    }
+
+    /// Whether `shorter` is `word` with one character dropped.
+    private static func isOneDeletion(_ shorter: String, of word: String) -> Bool {
+        guard shorter.count + 1 == word.count else { return false }
+        var remaining = Substring(shorter)
+        var skipped = false
+        for character in word {
+            if remaining.first == character {
+                remaining = remaining.dropFirst()
+            } else if skipped {
+                return false
+            } else {
+                skipped = true
+            }
+        }
+        return remaining.isEmpty
+    }
+
+    /// The meanings without `word`: a whole comma item goes with its comma,
+    /// a whole word inside an item with one space beside it; nil when the
+    /// word only occurs inside longer words (`배치하다`, `가배치`).
+    static func removingWord(_ word: String, from meanings: String) -> String? {
+        var items = meanings.components(separatedBy: ", ")
+        if let index = items.firstIndex(of: word) {
+            items.remove(at: index)
+            return items.joined(separator: ", ")
+        }
+        func isBoundary(_ index: String.Index) -> Bool {
+            meanings[index].unicodeScalars.allSatisfy(readingSeparators.contains)
+        }
+        var searchStart = meanings.startIndex
+        while let range = meanings.range(of: word, range: searchStart..<meanings.endIndex) {
+            searchStart = range.upperBound
+            let opensWord = range.lowerBound == meanings.startIndex || isBoundary(meanings.index(before: range.lowerBound))
+            let closesWord = range.upperBound == meanings.endIndex || isBoundary(range.upperBound)
+            guard opensWord, closesWord else { continue }
+            var lower = range.lowerBound
+            var upper = range.upperBound
+            if lower > meanings.startIndex, meanings[meanings.index(before: lower)] == " " {
+                lower = meanings.index(before: lower)
+            } else if upper < meanings.endIndex, meanings[upper] == " " {
+                upper = meanings.index(after: upper)
+            }
+            return meanings.replacingCharacters(in: lower..<upper, with: "")
+        }
+        return nil
     }
 
     /// Without evidence, only suffixes that are never separate words in a
@@ -352,18 +489,6 @@ enum OCRReviewAnalyzer {
             }
         }
         return stray.isEmpty ? nil : stray
-    }
-
-    /// `문제.중요` or `문제·중요`: a separator glyph between Hangul words where
-    /// the page printed a comma.
-    private static let misreadCommaPattern = try? NSRegularExpression(pattern: #"[가-힣]+\s*[.·]\s*[가-힣]+"#)
-
-    private static func misreadCommas(in meanings: String) -> [String] {
-        guard let regex = misreadCommaPattern else { return [] }
-        let range = NSRange(meanings.startIndex..., in: meanings)
-        return regex.matches(in: meanings, range: range).compactMap { match in
-            Range(match.range, in: meanings).map { String(meanings[$0]) }
-        }
     }
 
     private static func hasBalancedParentheses(_ meanings: String) -> Bool {
@@ -420,6 +545,7 @@ enum OCRReviewAnalyzer {
     ) -> OCRReviewItem {
         OCRReviewItem(
             lineNumber: line.number,
+            term: line.term,
             field: field,
             kind: kind,
             reason: reason,

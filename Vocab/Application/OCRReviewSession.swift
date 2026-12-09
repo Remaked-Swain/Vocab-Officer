@@ -3,18 +3,20 @@ import Observation
 
 /// Keeps the review items of the OCR text current. Evidence comes from the
 /// last recognition, the library index is rebuilt only when the store
-/// revision changes, spelling verdicts are cached per headword, and the
-/// analysis itself runs off the main actor, coalescing rapid edits.
+/// revision changes, spelling verdicts are cached per word, and the analysis
+/// itself runs off the main actor, coalescing rapid edits.
 @MainActor
 @Observable
 final class OCRReviewSession {
+    /// Analyzed items minus the ones the reviewer confirmed away.
     private(set) var items: [OCRReviewItem] = []
-    /// Suspicions and automatic joins, prepared with `items` so a view
-    /// filters nothing while rendering.
-    private(set) var filteredItems: [OCRReviewItem] = []
-    private(set) var suspicionCount = 0
-    private(set) var autoJoinCount = 0
+    /// Items that still need the reviewer: suspicions and library notices.
+    private(set) var reviewCount = 0
+    /// Changes OCR made on its own (wrap joins, removed hanja).
+    private(set) var automaticChangeCount = 0
 
+    @ObservationIgnored private var analyzedItems: [OCRReviewItem] = []
+    @ObservationIgnored private var dismissedKeys: Set<String> = []
     @ObservationIgnored private var evidenceByLine: [String: OCRRowEvidence] = [:]
     @ObservationIgnored private var library = OCRLibraryIndex.empty
     @ObservationIgnored private var libraryRevision: Int?
@@ -32,14 +34,32 @@ final class OCRReviewSession {
     /// Adopts a new recognition's evidence and analyzes its text at once.
     func adopt(_ result: OCRVocabularyFormattingResult) {
         evidenceByLine = OCRReviewContext.evidenceByLine(of: result)
+        dismissedKeys = []
         schedule(result.text, after: .zero)
     }
 
     func reset() {
         analysis?.cancel()
         evidenceByLine = [:]
+        dismissedKeys = []
         latestText = ""
-        publish([])
+        analyzedItems = []
+        publish()
+    }
+
+    /// The reviewer checked the item and kept the line as it is, fixed or
+    /// not; it stays away until its line changes. Every kind can be
+    /// confirmed, because heuristics such as unstable readings also flag
+    /// correct text.
+    func dismiss(_ item: OCRReviewItem) {
+        dismiss(kind: item.kind, line: item.line, excerpt: item.excerpt)
+    }
+
+    /// Confirms in advance an item a reviewer's own fix will raise, such as
+    /// the "already in the library" notice after choosing an existing word.
+    func dismiss(kind: OCRReviewItem.Kind, line: String, excerpt: String) {
+        dismissedKeys.insert(OCRReviewItem.dismissalKey(kind: kind, line: line, excerpt: excerpt))
+        publish()
     }
 
     func needsLibrary(at revision: Int) -> Bool {
@@ -60,40 +80,54 @@ final class OCRReviewSession {
         latestText = text
         analysis?.cancel()
         guard !text.isEmpty else {
-            publish([])
+            analyzedItems = []
+            publish()
             return
         }
         let library = library
         let evidenceByLine = evidenceByLine
-        let spellChecker = spellChecker
-        let knownSpelling = spelling
         analysis = Task {
             if delay > .zero {
                 try? await Task.sleep(for: delay)
             }
             guard !Task.isCancelled else { return }
-            let terms = await Self.headwords(in: text)
-            let unchecked = Array(Set(terms).subtracting(knownSpelling.keys))
-            let checked = unchecked.isEmpty ? [:] : await spellChecker.verdicts(for: unchecked)
+            // Headwords first; then the readings of misspelled ones, so a
+            // fix is offered only when it is itself a known spelling.
+            await checkSpelling(of: await Self.headwords(in: text))
             guard !Task.isCancelled else { return }
-            spelling.merge(checked) { _, new in new }
+            let headwordContext = OCRReviewContext(evidenceByLine: evidenceByLine, library: library, spelling: spelling)
+            await checkSpelling(of: await Self.readingCandidates(in: text, context: headwordContext))
+            guard !Task.isCancelled else { return }
             let context = OCRReviewContext(evidenceByLine: evidenceByLine, library: library, spelling: spelling)
             let items = await Self.analyze(text, context: context)
             guard !Task.isCancelled else { return }
-            publish(items)
+            analyzedItems = items
+            publish()
         }
     }
 
-    private func publish(_ items: [OCRReviewItem]) {
-        self.items = items
-        filteredItems = items.filter(\.isShownWhenFiltered)
-        suspicionCount = items.filter(\.isSuspicion).count
-        autoJoinCount = items.filter { $0.kind == .autoJoinedWrap }.count
+    /// Checks only words not judged before in this session.
+    private func checkSpelling(of terms: [String]) async {
+        let unchecked = Array(Set(terms).subtracting(spelling.keys))
+        guard !unchecked.isEmpty else { return }
+        let checked = await spellChecker.verdicts(for: unchecked)
+        spelling.merge(checked) { _, new in new }
+    }
+
+    private func publish() {
+        items = analyzedItems.filter { !dismissedKeys.contains($0.dismissalKey) }
+        automaticChangeCount = items.filter(\.isAutomaticChange).count
+        reviewCount = items.count - automaticChangeCount
     }
 
     @concurrent
     private nonisolated static func headwords(in text: String) async -> [String] {
         OCRReviewAnalyzer.headwords(in: text)
+    }
+
+    @concurrent
+    private nonisolated static func readingCandidates(in text: String, context: OCRReviewContext) async -> [String] {
+        OCRReviewAnalyzer.readingCandidates(in: text, context: context)
     }
 
     @concurrent

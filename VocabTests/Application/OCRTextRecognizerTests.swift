@@ -167,6 +167,65 @@ final class OCRTextRecognizerTests: XCTestCase {
         assertNoPronunciationOrDMisread(lines, page: page)
     }
 
+    /// The Korean model reads hanja as junk (`명시하다(明示)` → `명시하다(명기)`);
+    /// the Chinese pass locates them so the gloss is removed whole, while a
+    /// Hangul parenthesis stays.
+    func testParenthesizedHanjaGlossesAreRemovedAndHangulParenthesesKept() throws {
+        var page = OCRSyntheticPage(layout: .sideBySide, width: 1_700, height: 1_100, fontSize: 30)
+        page.words = [
+            .init(term: "specify", pronunciation: "", meaning: "명시하다(明示), 지정하다(指定)"),
+            .init(term: "issue", pronunciation: "", meaning: "문제(問題), 발행(發行)하다"),
+            .init(term: "hesitate", pronunciation: "", meaning: "주저(躊躇)하다"),
+            .init(term: "debate", pronunciation: "", meaning: "토론(討論), 논쟁(論爭)"),
+            .init(term: "handle", pronunciation: "", meaning: "(문제를) 다루다"),
+            .init(term: "consider", pronunciation: "", meaning: "고려하다")
+        ]
+
+        let lines = try recognizedLines(of: page)
+
+        XCTAssertEqual(lines, [
+            "specify\t명시하다, 지정하다",
+            "issue\t문제, 발행하다",
+            "hesitate\t주저하다",
+            "debate\t토론, 논쟁",
+            "handle\t(문제를) 다루다",
+            "consider\t고려하다"
+        ])
+    }
+
+    /// Hanja outside parentheses come back as plausible Hangul junk that
+    /// cannot be removed safely, so review must point at every such line.
+    func testHanjaOutsideParenthesesLeaveEveryAffectedLineInReview() throws {
+        var page = OCRSyntheticPage(layout: .sideBySide, width: 1_700, height: 1_100, fontSize: 30)
+        page.words = [
+            .init(term: "specify", pronunciation: "", meaning: "명시하다 明示, 지정하다"),
+            .init(term: "issue", pronunciation: "", meaning: "問題, 발행하다"),
+            .init(term: "hesitate", pronunciation: "", meaning: "躊躇하다, 망설이다"),
+            .init(term: "debate", pronunciation: "", meaning: "토론 討論 논쟁"),
+            .init(term: "handle", pronunciation: "", meaning: "다루다"),
+            .init(term: "consider", pronunciation: "", meaning: "고려하다")
+        ]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("ocr-\(UUID().uuidString).png")
+        try page.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let result = try OCRVocabularyFormatter.formatPagesWithDiagnostics([OCRTextRecognizer.recognizeTokens(from: url)])
+        let context = OCRReviewContext(
+            evidenceByLine: OCRReviewContext.evidenceByLine(of: result),
+            library: .empty,
+            spelling: [:]
+        )
+
+        let items = OCRReviewAnalyzer.analyze(result.text, context: context)
+
+        let flaggedTerms = Set(items.filter(\.isSuspicion).map(\.term))
+        XCTAssertEqual(
+            flaggedTerms,
+            ["specify", "issue", "hesitate", "debate"],
+            items.map { "\($0.term) \($0.kind) \($0.excerpt)" }.joined(separator: "\n") + "\n"
+                + result.rows.map { "\($0.meaningPieces.map(\.evidence.alternatives))" }.joined(separator: "\n")
+        )
+    }
+
     // MARK: Read failures
 
     /// A file that cannot be opened and one that is not an image get
