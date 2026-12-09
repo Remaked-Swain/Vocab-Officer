@@ -24,8 +24,6 @@ struct TodayIntakeView: View {
     @Environment(\.vocabStoreRevision) private var storeRevision
     @State private var mode: IntakeMode = .paste
     @State private var review = OCRReviewSession(spellChecker: AppKitOCRSpellChecker())
-    @State private var showsSuspicionsOnly = true
-    @State private var focusedReviewID: OCRReviewItem.ID?
     @State private var pastedText = ""
     @State private var pasteAnalysis = PasteAnalysis.empty
     @State private var drafts = (0..<20).map { _ in WordDraft() }
@@ -39,37 +37,13 @@ struct TodayIntakeView: View {
         drafts.filter { !$0.term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
     }
 
+    /// The page scrolls as a whole so a small window still reaches the review
+    /// list and the save bar instead of clipping them.
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
-                Picker("입력 방법", selection: $mode) {
-                    ForEach(IntakeMode.allCases) { mode in
-                        Label(mode.rawValue, systemImage: mode.symbol).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.large)
-                .frame(maxWidth: 430)
-                Spacer()
-            }
-            Text("필요한 만큼 등록하세요. 같은 표제어는 새 뜻만 합쳐지고 최초 등록일은 유지됩니다.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            FeedbackPanel(items: feedbackItems)
-                .accessibilityLabel("입력 상태 안내")
-
-            switch mode {
-            case .paste:
-                pasteEntry
-            case .image:
-                imageEntry
-            case .manual:
-                manualEntry
-            }
+        ScrollView {
+            content
+                .padding(28)
         }
-        .padding(28)
         .toolbar {
             ToolbarItem {
                 Button {
@@ -101,6 +75,38 @@ struct TodayIntakeView: View {
                 review.textDidChange(pastedText)
             }
             updatePasteAnalysis()
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Picker("입력 방법", selection: $mode) {
+                    ForEach(IntakeMode.allCases) { mode in
+                        Label(mode.rawValue, systemImage: mode.symbol).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.large)
+                .frame(maxWidth: 430)
+                Spacer()
+            }
+            Text("필요한 만큼 등록하세요. 같은 표제어는 새 뜻만 합쳐지고 최초 등록일은 유지됩니다.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            FeedbackPanel(items: feedbackItems)
+                .accessibilityLabel("입력 상태 안내")
+
+            switch mode {
+            case .paste:
+                pasteEntry
+            case .image:
+                imageEntry
+            case .manual:
+                manualEntry
+            }
         }
     }
 
@@ -143,25 +149,17 @@ struct TodayIntakeView: View {
 
     // MARK: OCR review
 
-    /// Review items never scroll on their own: the page keeps one scroll
-    /// container (the editor), so the list shows a window around the focused
-    /// item and moves with the keyboard.
-    private static let visibleReviewItemCount = 5
-
-    private var reviewItems: [OCRReviewItem] {
-        showsSuspicionsOnly ? review.filteredItems : review.items
-    }
-
-    private var focusedReviewIndex: Int? {
-        let items = reviewItems
-        guard !items.isEmpty else { return nil }
-        return focusedReviewID.flatMap { id in items.firstIndex { $0.id == id } } ?? 0
-    }
+    private static let editorHeight: CGFloat = 360
+    private static let manualTableHeight: CGFloat = 440
+    /// A short list shows in full; a longer one scrolls inside this height,
+    /// so applying a fix keeps the reviewer's place instead of paging.
+    private static let reviewListHeight: CGFloat = 320
+    private static let unscrolledReviewItemLimit = 5
+    private static let reviewTermWidth: CGFloat = 140
 
     @ViewBuilder
     private var reviewSection: some View {
-        let items = reviewItems
-        let focusedIndex = focusedReviewIndex
+        let items = review.items
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 Text("검토 필요 항목 \(review.suspicionCount)개")
@@ -171,37 +169,18 @@ struct TodayIntakeView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                Toggle("의심 항목만", isOn: $showsSuspicionsOnly)
-                    .toggleStyle(.checkbox)
-                Spacer()
-                Button("이전", systemImage: "chevron.up") { moveReviewFocus(by: -1) }
-                    .keyboardShortcut("[", modifiers: .command)
-                    .help("이전 항목 (⌘[)")
-                    .disabled(items.count < 2)
-                Button("다음", systemImage: "chevron.down") { moveReviewFocus(by: 1) }
-                    .keyboardShortcut("]", modifiers: .command)
-                    .help("다음 항목 (⌘])")
-                    .disabled(items.count < 2)
-                Button("첫 제안 적용") {
-                    if let focusedIndex, let fix = items[focusedIndex].fixes.first {
-                        apply(fix, of: items[focusedIndex])
-                    }
-                }
-                .keyboardShortcut(.return, modifiers: [.command, .shift])
-                .help("선택한 항목의 첫 제안 적용 (⇧⌘Return)")
-                .disabled(focusedIndex.map { items[$0].fixes.isEmpty } ?? true)
             }
-            if let focusedIndex {
-                let start = max(0, min(focusedIndex - 2, items.count - Self.visibleReviewItemCount))
-                let end = min(items.count, start + Self.visibleReviewItemCount)
-                ForEach(items[start..<end]) { item in
-                    reviewRow(item, isFocused: item.id == items[focusedIndex].id)
+            if items.count > Self.unscrolledReviewItemLimit {
+                ScrollView {
+                    reviewRows(items)
                 }
-                if items.count > Self.visibleReviewItemCount {
-                    Text("\(focusedIndex + 1) / \(items.count)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                .frame(height: Self.reviewListHeight)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(.quaternary, lineWidth: 1)
                 }
+            } else if !items.isEmpty {
+                reviewRows(items)
             } else if !pastedText.isEmpty {
                 Text("자동으로 찾은 의심 항목이 없습니다. 저장 전 원본과 대조하세요.")
                     .font(.callout)
@@ -212,12 +191,24 @@ struct TodayIntakeView: View {
         .accessibilityLabel("OCR 검토 필요 항목")
     }
 
-    private func reviewRow(_ item: OCRReviewItem, isFocused: Bool) -> some View {
+    private func reviewRows(_ items: [OCRReviewItem]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 2) {
+            ForEach(items) { item in
+                reviewRow(item)
+            }
+        }
+    }
+
+    /// Each row is located by its headword: counting lines in the editor
+    /// is what the reviewer should never have to do.
+    private func reviewRow(_ item: OCRReviewItem) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("\(item.lineNumber)줄")
-                .font(.body.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 52, alignment: .trailing)
+            Text(item.term)
+                .font(.system(.body, design: .monospaced).weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(width: Self.reviewTermWidth, alignment: .leading)
+                .help(item.term)
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(item.field == .headword ? "표제어" : "뜻") · \(item.reason)")
                     .font(.callout)
@@ -233,24 +224,12 @@ struct TodayIntakeView: View {
             }
         }
         .padding(8)
-        .background(
-            isFocused ? AnyShapeStyle(.selection.opacity(0.25)) : AnyShapeStyle(.clear),
-            in: RoundedRectangle(cornerRadius: 8)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture { focusedReviewID = item.id }
         .accessibilityElement(children: .combine)
-    }
-
-    private func moveReviewFocus(by offset: Int) {
-        let items = reviewItems
-        guard let index = focusedReviewIndex else { return }
-        focusedReviewID = items[(index + offset + items.count) % items.count].id
     }
 
     private func apply(_ fix: OCRReviewFix, of item: OCRReviewItem) {
         guard let updated = OCRReviewAnalyzer.applying(fix, of: item, to: pastedText) else {
-            message = "\(item.lineNumber)번째 줄이 바뀌어 제안을 적용하지 않았습니다. 목록이 갱신되면 다시 시도하세요."
+            message = "'\(item.term)' 줄이 바뀌어 제안을 적용하지 않았습니다. 목록이 갱신되면 다시 시도하세요."
             isError = true
             return
         }
@@ -292,7 +271,8 @@ struct TodayIntakeView: View {
             .font(.system(.title3, design: .monospaced))
             .scrollContentBackground(.hidden)
             .padding(10)
-            .frame(minHeight: 320)
+            // Fixed inside the page scroll: the editor scrolls its own text.
+            .frame(height: Self.editorHeight)
             .background(.background, in: RoundedRectangle(cornerRadius: 10))
             .overlay {
                 RoundedRectangle(cornerRadius: 10)
@@ -351,6 +331,8 @@ struct TodayIntakeView: View {
                         .controlSize(.large)
                 }
             }
+            // The page scrolls, so the table needs its own height.
+            .frame(height: Self.manualTableHeight)
             .accessibilityLabel("오늘 신규 단어 직접 입력 표")
 
             HStack {

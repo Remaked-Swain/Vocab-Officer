@@ -59,17 +59,24 @@ paths:
 - OCR review (`OCRReviewAnalyzer`, pure) lists likely errors with fixes;
   each fix replaces one whole line and applies only while that line is
   unchanged. Evidence is keyed by the line as OCR produced it, so an edited
-  line keeps only text checks. Headword: Hangul, digits, low confidence,
-  pass/vote disagreement, unknown spelling (port `OCRSpellChecking`, AppKit
-  impl, cached per headword), and a new headword one edit or confusable
-  glyphs (`rn/m`, `cl/d`, `1/l/i`, `0/o`) from a library headword (merge
-  preview). Meaning: wrap spaces, Latin/digits outside brackets, `.`/`·`
-  between Hangul words, unbalanced parentheses, low confidence, and a
-  meaning one syllable from the same headword's existing meaning. The
-  library index (`OCRLibraryIndex`: deletion keys + glyph skeletons) is
-  rebuilt off the main actor once per `vocabStoreRevision`; lookups never
-  scan the library. The review list only displays and applies fixes; it
-  has no source image or row table and never registers on its own.
+  line keeps only text checks. Headword: Hangul, digits, unknown spelling
+  (port `OCRSpellChecking`, AppKit impl, cached per headword); low
+  confidence and pass/vote disagreement only for a headword that is
+  neither a known spelling nor in the library (Vision's alternatives for a
+  correct word are misreads, `specify` → `specity`). A correctly spelled
+  new headword one edit or confusable glyphs (`rn/m`, `cl/d`, `1/l/i`,
+  `0/o`) from a library headword is noted without a fix; a misspelled one
+  gets that headword as a spelling fix. Meaning: wrap spaces, Latin/digits
+  outside brackets, unbalanced parentheses, low confidence, and a meaning
+  one syllable from the same headword's existing meaning; `.`/`·` are read
+  reliably and never flagged. The library index (`OCRLibraryIndex`:
+  deletion keys + glyph skeletons) is rebuilt off the main actor once per
+  `vocabStoreRevision`; lookups never scan the library. The review list
+  shows every item, located by its headword (never a line number), in one
+  list that scrolls in place past five rows; the intake page itself
+  scrolls so small windows reach the list and save bar. It only displays
+  and applies fixes; it has no source image or row table and never
+  registers on its own.
 - One cached `PasteAnalysis` per text mutation; the parser streams lines
   without per-line regex.
 - Vocabulary payloads never enter repository files, fixtures or evidence.

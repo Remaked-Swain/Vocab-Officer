@@ -9,9 +9,6 @@ import Observation
 @Observable
 final class OCRReviewSession {
     private(set) var items: [OCRReviewItem] = []
-    /// Suspicions and automatic joins, prepared with `items` so a view
-    /// filters nothing while rendering.
-    private(set) var filteredItems: [OCRReviewItem] = []
     private(set) var suspicionCount = 0
     private(set) var autoJoinCount = 0
 
@@ -86,7 +83,6 @@ final class OCRReviewSession {
 
     private func publish(_ items: [OCRReviewItem]) {
         self.items = items
-        filteredItems = items.filter(\.isShownWhenFiltered)
         suspicionCount = items.filter(\.isSuspicion).count
         autoJoinCount = items.filter { $0.kind == .autoJoinedWrap }.count
     }

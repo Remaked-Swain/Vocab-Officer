@@ -37,13 +37,15 @@ struct OCRReviewItem: Identifiable, Equatable, Sendable {
         case lowConfidence
         case wrapSpace
         case strayLatinOrDigit
-        case misreadComma
         case unbalancedParenthesis
         case nearExistingMeaning
     }
 
     /// 1-based line in the review text.
     let lineNumber: Int
+    /// The line's headword, which locates the item for the reviewer without
+    /// counting lines.
+    let term: String
     let field: Field
     let kind: Kind
     let reason: String
@@ -59,12 +61,6 @@ struct OCRReviewItem: Identifiable, Equatable, Sendable {
     /// or a merge preview.
     var isSuspicion: Bool {
         kind != .autoJoinedWrap && kind != .newWordNearExisting
-    }
-
-    /// Shown even when the list is filtered to suspicions: an automatic join
-    /// changed the text, so its undo must stay on screen.
-    var isShownWhenFiltered: Bool {
-        isSuspicion || kind == .autoJoinedWrap
     }
 }
 
@@ -167,6 +163,10 @@ enum OCRReviewAnalyzer {
         let term = line.term.lowercased()
         let isInLibrary = context.library.contains(term)
         let isKnownSpelling = context.spelling[term]?.isKnown ?? true
+        // Vision's alternatives for a correct word are mostly misreads of it
+        // (`specify` → `specity`), so evidence alone never questions a word
+        // the dictionary or the library already knows.
+        let isKnownWord = isInLibrary || isKnownSpelling
         var items: [OCRReviewItem] = []
         func add(_ kind: OCRReviewItem.Kind, _ reason: String, fixes: [String]) {
             items.append(item(line, .headword, kind, reason, excerpt: line.term, fixes: termFixes(fixes, for: line)))
@@ -178,7 +178,7 @@ enum OCRReviewAnalyzer {
         if term.contains(where: \.isNumber) {
             add(.confusableGlyphs, "표제어에 숫자가 있습니다. 0/O, 1/l 같은 혼동 글자인지 확인하세요.", fixes: confusableVariants(of: term))
         }
-        if let evidence {
+        if let evidence, !isKnownWord {
             let termEvidence = evidence.termEvidence
             if let other = termEvidence.otherPassReading.flatMap(normalizedTerm), other != term {
                 add(.readingDisagreement, "두 인식 결과가 다릅니다: \(other)", fixes: [other])
@@ -193,9 +193,10 @@ enum OCRReviewAnalyzer {
             let near = context.library.nearHeadwords(of: term)
             if !isKnownSpelling {
                 add(.unknownSpelling, "사전에 없는 철자입니다.", fixes: spellingFixes(for: term, evidence: evidence, near: near, context: context))
-            }
-            if let existing = near.first {
-                add(.newWordNearExisting, "새 단어로 등록됩니다. 비슷한 기존 단어: \(existing)", fixes: near)
+            } else if let existing = near.first {
+                // A correctly spelled new word is usually a real new word:
+                // note the neighbour, never offer to overwrite it.
+                add(.newWordNearExisting, "새 단어로 등록됩니다. 비슷한 기존 단어: \(existing)", fixes: [])
             }
         }
         return items
@@ -308,10 +309,6 @@ enum OCRReviewAnalyzer {
         if let stray = strayLatinOrDigits(in: meanings) {
             add(.strayLatinOrDigit, "뜻에 영문자나 숫자가 섞여 있습니다.", excerpt: stray)
         }
-        for misread in misreadCommas(in: meanings) {
-            let fixed = misread.replacingOccurrences(of: #"\s*[.·]\s*"#, with: ", ", options: .regularExpression)
-            add(.misreadComma, "쉼표가 마침표나 가운뎃점으로 인식됐을 수 있습니다.", excerpt: misread, replacing: misread, with: fixed)
-        }
         if !hasBalancedParentheses(meanings) {
             add(.unbalancedParenthesis, "괄호 짝이 맞지 않습니다.", excerpt: meanings)
         }
@@ -352,18 +349,6 @@ enum OCRReviewAnalyzer {
             }
         }
         return stray.isEmpty ? nil : stray
-    }
-
-    /// `문제.중요` or `문제·중요`: a separator glyph between Hangul words where
-    /// the page printed a comma.
-    private static let misreadCommaPattern = try? NSRegularExpression(pattern: #"[가-힣]+\s*[.·]\s*[가-힣]+"#)
-
-    private static func misreadCommas(in meanings: String) -> [String] {
-        guard let regex = misreadCommaPattern else { return [] }
-        let range = NSRange(meanings.startIndex..., in: meanings)
-        return regex.matches(in: meanings, range: range).compactMap { match in
-            Range(match.range, in: meanings).map { String(meanings[$0]) }
-        }
     }
 
     private static func hasBalancedParentheses(_ meanings: String) -> Bool {
@@ -420,6 +405,7 @@ enum OCRReviewAnalyzer {
     ) -> OCRReviewItem {
         OCRReviewItem(
             lineNumber: line.number,
+            term: line.term,
             field: field,
             kind: kind,
             reason: reason,
