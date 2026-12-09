@@ -73,7 +73,9 @@ paths:
   deletion keys + glyph skeletons) is rebuilt off the main actor once per
   `vocabStoreRevision`; lookups never scan the library. The review list
   shows every item, located by its headword (never a line number), in one
-  list that scrolls in place past five rows; the intake page itself
+  list that scrolls in place past five rows; clicking an item selects its
+  line in the editor (`IntakeTextView`, an `NSTextView` that scrolls to a
+  requested range) and brings the editor on screen; the intake page itself
   scrolls so small windows reach the list and save bar. It only displays
   and applies fixes; it has no source image or row table and never
   registers on its own.

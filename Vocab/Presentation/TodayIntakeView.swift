@@ -24,6 +24,8 @@ struct TodayIntakeView: View {
     @Environment(\.vocabStoreRevision) private var storeRevision
     @State private var mode: IntakeMode = .paste
     @State private var review = OCRReviewSession(spellChecker: AppKitOCRSpellChecker())
+    @State private var editorReveal: IntakeTextReveal?
+    @State private var revealedReviewID: OCRReviewItem.ID?
     @State private var pastedText = ""
     @State private var pasteAnalysis = PasteAnalysis.empty
     @State private var drafts = (0..<20).map { _ in WordDraft() }
@@ -40,9 +42,16 @@ struct TodayIntakeView: View {
     /// The page scrolls as a whole so a small window still reaches the review
     /// list and the save bar instead of clipping them.
     var body: some View {
-        ScrollView {
-            content
-                .padding(28)
+        ScrollViewReader { page in
+            ScrollView {
+                content
+                    .padding(28)
+            }
+            // A reveal also brings the editor itself on screen; a nil
+            // anchor scrolls only as far as needed, keeping the list near.
+            .onChange(of: editorReveal) {
+                page.scrollTo(Self.editorScrollID)
+            }
         }
         .toolbar {
             ToolbarItem {
@@ -149,6 +158,7 @@ struct TodayIntakeView: View {
 
     // MARK: OCR review
 
+    private static let editorScrollID = "intakeEditor"
     private static let editorHeight: CGFloat = 360
     private static let manualTableHeight: CGFloat = 440
     /// A short list shows in full; a longer one scrolls inside this height,
@@ -199,8 +209,8 @@ struct TodayIntakeView: View {
         }
     }
 
-    /// Each row is located by its headword: counting lines in the editor
-    /// is what the reviewer should never have to do.
+    /// Each row names its headword and, when clicked, selects its line in the
+    /// editor and scrolls there, so the reviewer never searches the text.
     private func reviewRow(_ item: OCRReviewItem) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(item.term)
@@ -224,7 +234,25 @@ struct TodayIntakeView: View {
             }
         }
         .padding(8)
+        .background(
+            item.id == revealedReviewID ? AnyShapeStyle(.selection.opacity(0.25)) : AnyShapeStyle(.clear),
+            in: RoundedRectangle(cornerRadius: 8)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { reveal(item) }
+        .help("눌러서 입력창의 해당 줄로 이동")
         .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "입력창에서 보기") { reveal(item) }
+    }
+
+    private func reveal(_ item: OCRReviewItem) {
+        guard let range = OCRReviewAnalyzer.lineRange(of: item, in: pastedText) else {
+            message = "'\(item.term)' 줄이 바뀌었습니다. 목록이 갱신되면 다시 시도하세요."
+            isError = true
+            return
+        }
+        revealedReviewID = item.id
+        editorReveal = IntakeTextReveal(id: (editorReveal?.id ?? 0) + 1, range: range)
     }
 
     private func apply(_ fix: OCRReviewFix, of item: OCRReviewItem) {
@@ -266,10 +294,18 @@ struct TodayIntakeView: View {
         }
     }
 
+    private static let editorFont = NSFont.monospacedSystemFont(
+        ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize,
+        weight: .regular
+    )
+
     private func intakeTextEditor(accessibilityLabel: String) -> some View {
-        TextEditor(text: $pastedText)
-            .font(.system(.title3, design: .monospaced))
-            .scrollContentBackground(.hidden)
+        IntakeTextView(
+            text: $pastedText,
+            reveal: editorReveal,
+            font: Self.editorFont,
+            accessibilityLabel: accessibilityLabel
+        )
             .padding(10)
             // Fixed inside the page scroll: the editor scrolls its own text.
             .frame(height: Self.editorHeight)
@@ -278,7 +314,7 @@ struct TodayIntakeView: View {
                 RoundedRectangle(cornerRadius: 10)
                     .stroke(.quaternary, lineWidth: 1)
             }
-            .accessibilityLabel(accessibilityLabel)
+            .id(Self.editorScrollID)
     }
 
     private func parsedSaveBar(title: String) -> some View {

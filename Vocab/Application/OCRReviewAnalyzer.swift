@@ -116,6 +116,18 @@ enum OCRReviewAnalyzer {
         return lines.joined(separator: "\n")
     }
 
+    /// Where the item's line sits in the text, in UTF-16 units for the
+    /// editor to select and show; nil when that line changed since the item
+    /// was computed. Splits exactly as `applying` does, so CRLF text agrees.
+    /// Linear in the text, run once per reveal.
+    static func lineRange(of item: OCRReviewItem, in text: String) -> NSRange? {
+        let lines = text.components(separatedBy: "\n")
+        let index = item.lineNumber - 1
+        guard lines.indices.contains(index), lines[index] == item.line else { return nil }
+        let location = lines[..<index].reduce(0) { $0 + $1.utf16.count + 1 }
+        return NSRange(location: location, length: item.line.utf16.count)
+    }
+
     // MARK: Lines
 
     struct ParsedLine {

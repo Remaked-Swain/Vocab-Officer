@@ -16,6 +16,26 @@ final class OCRReviewAnalyzerTests: XCTestCase {
         XCTAssertEqual(fixed, "0001-model-모형\n0002-adopt-채택하다")
     }
 
+    func testLineRangeLocatesTheItemLineUntilItIsEdited() throws {
+        let text = "0001-adopt-채택하다\n0002-m0del-모형\n0003-issue-문제"
+        let item = try XCTUnwrap(analyze(text).first { $0.kind == .confusableGlyphs })
+
+        let range = try XCTUnwrap(OCRReviewAnalyzer.lineRange(of: item, in: text))
+
+        XCTAssertEqual((text as NSString).substring(with: range), "0002-m0del-모형")
+        XCTAssertNil(OCRReviewAnalyzer.lineRange(of: item, in: "0001-adopt-채택하다\n0002-model-모형"))
+        XCTAssertNil(OCRReviewAnalyzer.lineRange(of: item, in: "0001-adopt-채택하다"))
+    }
+
+    func testLineRangeLocatesLinesOfCarriageReturnText() throws {
+        let text = "0001-adopt-채택하다\r\n0002-m0del-모형\r\n"
+        let item = try XCTUnwrap(analyze(text).first { $0.kind == .confusableGlyphs })
+
+        let range = try XCTUnwrap(OCRReviewAnalyzer.lineRange(of: item, in: text))
+
+        XCTAssertTrue((text as NSString).substring(with: range).hasPrefix("0002-m0del-모형"))
+    }
+
     func testFixIsRefusedOnceItsLineWasEdited() throws {
         let item = try XCTUnwrap(analyze("0001-m0del-모형").first { $0.kind == .confusableGlyphs })
 
