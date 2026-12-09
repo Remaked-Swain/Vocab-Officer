@@ -118,7 +118,10 @@ paths:
   and a failed count hides the card without blocking completion.
 - Each page has exactly one scroll container; put headers and status panels
   inside the List (a Section) or in a safe-area inset, never in a VStack
-  above it. Prominent (`borderedProminent`) buttons are text-only on both
+  above it. Exception (user decision, #49): the macOS intake page scrolls
+  as a whole so small windows reach every section, and holds only
+  fixed-height inner scroll areas (intake editor, manual-entry table, OCR
+  review list past five rows). Prominent (`borderedProminent`) buttons are text-only on both
   platforms.
 
 ## Pitfalls
