@@ -16,7 +16,10 @@ enum OCRTextRecognizer {
                 ? OCRError.unreadableImage(fileName: url.lastPathComponent)
                 : OCRError.inaccessibleImage(fileName: url.lastPathComponent)
         }
-        let fullPage = try recognizeRegion(OCRRecognitionPlan.fullPage, in: cgImage)
+        // One page-wide Chinese pass locates parenthesized hanja; tiles reuse
+        // it because the runs are in full-image coordinates.
+        let hanjaRuns = try recognizeHanjaRuns(in: cgImage)
+        let fullPage = try recognizeRegion(OCRRecognitionPlan.fullPage, in: cgImage, hanjaRuns: hanjaRuns)
         guard OCRRecognitionPlan.needsTiledRecognition(fullPage) else {
             return fullPage.lines.map(\.token)
         }
@@ -26,7 +29,7 @@ enum OCRTextRecognizer {
             if Task.isCancelled {
                 throw CancellationError()
             }
-            let lines = try recognizeRegion(tile.searchRegion, in: cgImage).lines
+            let lines = try recognizeRegion(tile.searchRegion, in: cgImage, hanjaRuns: hanjaRuns).lines
             voters.append(lines.filter { tile.keeps($0.token.boundingBox) })
         }
         return OCRRecognitionMerger.voted(voters)
@@ -35,14 +38,19 @@ enum OCRTextRecognizer {
     /// One region read twice: the Korean+English model keeps Hangul meanings
     /// exact, and the English-only model replaces its Latin tokens because the
     /// mixed model misreads small Latin glyphs (e.g. `d` as `a`).
-    private static func recognizeRegion(_ region: CGRect, in image: CGImage) throws -> RegionRecognition {
+    private static func recognizeRegion(
+        _ region: CGRect,
+        in image: CGImage,
+        hanjaRuns: [OCRHanjaRun]
+    ) throws -> RegionRecognition {
         let mixed = try recognizeUpright(
             region,
             in: image,
             languages: ["ko-KR", "en-US"],
             // On the macOS 27 revision-3 model, correction is what keeps Hangul
             // meanings exact (e.g. 머뭇 vs 머붓).
-            usesLanguageCorrection: true
+            usesLanguageCorrection: true,
+            hanjaRuns: hanjaRuns
         )
         let latin = try recognizeUpright(
             region,
@@ -50,7 +58,8 @@ enum OCRTextRecognizer {
             languages: ["en-US"],
             // Without correction, IPA marks survive, which lets the formatter
             // tell pronunciation from headwords; headwords read exactly either way.
-            usesLanguageCorrection: false
+            usesLanguageCorrection: false,
+            hanjaRuns: []
         )
         return RegionRecognition(
             lines: OCRRecognitionMerger.replacingLatinTokens(in: mixed.lines, with: latin.lines),
@@ -65,14 +74,16 @@ enum OCRTextRecognizer {
         _ region: CGRect,
         in image: CGImage,
         languages: [String],
-        usesLanguageCorrection: Bool
+        usesLanguageCorrection: Bool,
+        hanjaRuns: [OCRHanjaRun]
     ) throws -> RegionRecognition {
         let upright = try recognize(
             region,
             in: image,
             orientation: .up,
             languages: languages,
-            usesLanguageCorrection: usesLanguageCorrection
+            usesLanguageCorrection: usesLanguageCorrection,
+            hanjaRuns: hanjaRuns
         )
         guard upright.contains(where: { !$0.isUpright }) else {
             return RegionRecognition(lines: upright, hadInvertedLines: false)
@@ -82,7 +93,8 @@ enum OCRTextRecognizer {
             in: image,
             orientation: .down,
             languages: languages,
-            usesLanguageCorrection: usesLanguageCorrection
+            usesLanguageCorrection: usesLanguageCorrection,
+            hanjaRuns: hanjaRuns
         )
         return RegionRecognition(
             lines: OCRRecognitionMerger.uprightUnion(upright, flipped),
@@ -95,7 +107,8 @@ enum OCRTextRecognizer {
         in image: CGImage,
         orientation: CGImagePropertyOrientation,
         languages: [String],
-        usesLanguageCorrection: Bool
+        usesLanguageCorrection: Bool,
+        hanjaRuns: [OCRHanjaRun]
     ) throws -> [RecognizedLine] {
         let isFlipped = orientation == .down
         let request = VNRecognizeTextRequest()
@@ -106,48 +119,76 @@ enum OCRTextRecognizer {
         let handler = VNImageRequestHandler(cgImage: image, orientation: orientation)
         try handler.perform([request])
         let roi = request.regionOfInterest
+        // Observation points are normalized to the region in the oriented
+        // image; map them back to upright full-image coordinates.
+        func uprightCorners(of shape: VNRectangleObservation) -> [CGPoint] {
+            [shape.topLeft, shape.topRight, shape.bottomLeft, shape.bottomRight].map { point in
+                let oriented = CGPoint(x: roi.minX + point.x * roi.width, y: roi.minY + point.y * roi.height)
+                return isFlipped ? CGPoint(x: 1 - oriented.x, y: 1 - oriented.y) : oriented
+            }
+        }
         return (request.results ?? []).compactMap { observation in
             let candidates = observation.topCandidates(alternativeCandidateCount + 1)
             guard let candidate = candidates.first else { return nil }
-            let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            let glosses = OCRHanjaParentheses.groups(in: candidate.string).compactMap { group -> (range: Range<String.Index>, hanja: String)? in
+                guard !hanjaRuns.isEmpty,
+                      let shape = try? candidate.boundingBox(for: group),
+                      let hanja = OCRHanjaParentheses.hanja(inside: boundingBox(of: uprightCorners(of: shape)), runs: hanjaRuns) else {
+                    return nil
+                }
+                return (group, hanja)
+            }
+            let cleaned = OCRHanjaParentheses.removing(glosses, from: candidate.string)
+            let text = cleaned.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
             let alternatives = candidates.dropFirst()
                 .map { $0.string.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty && $0 != text }
-            // Observation points are normalized to the region in the oriented
-            // image; map them back to upright full-image coordinates.
-            let corners = [
-                observation.topLeft,
-                observation.topRight,
-                observation.bottomLeft,
-                observation.bottomRight
-            ].map { point -> CGPoint in
-                let oriented = CGPoint(
-                    x: roi.minX + point.x * roi.width,
-                    y: roi.minY + point.y * roi.height
-                )
-                return isFlipped ? CGPoint(x: 1 - oriented.x, y: 1 - oriented.y) : oriented
-            }
-            let xs = corners.map(\.x)
-            let ys = corners.map(\.y)
-            guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else {
-                return nil
-            }
+            let corners = uprightCorners(of: observation)
             return RecognizedLine(
                 token: OCRTextToken(
                     text: text,
-                    boundingBox: CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY),
+                    boundingBox: boundingBox(of: corners),
                     evidence: OCRTokenEvidence(
                         confidence: candidate.confidence,
                         alternatives: alternatives,
                         otherPassReading: nil,
-                        voteShare: nil
+                        voteShare: nil,
+                        removedHanja: cleaned.removed
                     )
                 ),
                 confidence: candidate.confidence,
                 isUpright: corners[1].x > corners[0].x
             )
         }
+    }
+
+    /// Hanja inside parentheses, read by the Traditional Chinese model. The
+    /// Korean model has no hanja and prints junk for them; this pass is what
+    /// tells that junk apart from real Hangul glosses.
+    private static func recognizeHanjaRuns(in image: CGImage) throws -> [OCRHanjaRun] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["zh-Hant"]
+        request.usesLanguageCorrection = true
+        try VNImageRequestHandler(cgImage: image, orientation: .up).perform([request])
+        return (request.results ?? []).flatMap { observation -> [OCRHanjaRun] in
+            guard let candidate = observation.topCandidates(1).first else { return [] }
+            return OCRHanjaParentheses.hanjaRuns(in: candidate.string).compactMap { run in
+                guard let shape = try? candidate.boundingBox(for: run) else { return nil }
+                let corners = [shape.topLeft, shape.topRight, shape.bottomLeft, shape.bottomRight]
+                return OCRHanjaRun(text: String(candidate.string[run]), boundingBox: boundingBox(of: corners))
+            }
+        }
+    }
+
+    private static func boundingBox(of corners: [CGPoint]) -> CGRect {
+        let xs = corners.map(\.x)
+        let ys = corners.map(\.y)
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else {
+            return .zero
+        }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     /// Vision's next-best readings kept per line as review evidence; a misread
