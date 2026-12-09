@@ -56,17 +56,32 @@ paths:
   syllable and the wrapped piece opens with a word from
   `OCRMeaningPieces.wrapSuffixes` (`중요`/`하다` → `중요하다`); every such
   join is listed as "자동 결합" with an undo, other spaces stay.
+- Hanja: the Korean model has none and prints junk for them (`명시하다(明示)`
+  → `명시하다(명기)`, sometimes with its own `(`), and a gloss breaks exact
+  answer matching, so parenthesized hanja are removed with their
+  parentheses (user decision). One page-wide `zh-Hant` pass (tiles reuse
+  it) finds ideograph runs right after an opening parenthesis; a Korean
+  group (`(` to the first `)`) holding a run's center is removed with the
+  space before it, and the space after it when a `wrapSuffixes` word
+  follows (`주저(躊躇) 하다` → `주저하다`). Each removal stays in evidence
+  and is listed with an undo restoring the hanja. Ordering `zh-Hant` into
+  the Korean pass ruins Hangul; hanja outside parentheses stay junk.
 - OCR review (`OCRReviewAnalyzer`, pure) lists likely errors with fixes;
   each fix replaces one whole line and applies only while that line is
   unchanged. Evidence is keyed by the line as OCR produced it, so an edited
-  line keeps only text checks. Headword: Hangul, digits, unknown spelling
-  (port `OCRSpellChecking`, AppKit impl, cached per headword); low
-  confidence and pass/vote disagreement only for a headword that is
-  neither a known spelling nor in the library (Vision's alternatives for a
-  correct word are misreads, `specify` → `specity`). A correctly spelled
-  new headword one edit or confusable glyphs (`rn/m`, `cl/d`, `1/l/i`,
-  `0/o`) from a library headword is noted without a fix; a misspelled one
-  gets that headword as a spelling fix. Meaning: wrap spaces, Latin/digits
+  line keeps only text checks. Headword: Hangul, digits, and unknown
+  spelling (port `OCRSpellChecking`, AppKit impl, cached per word) as one
+  item whose fixes are only library headwords or known spellings: Vision's
+  alternatives, the other pass and confusable-glyph variants (`rn/m`,
+  `cl/d`, `1/l/i`, `0/o`, `h/fl`) are spell-checked first, then near
+  library headwords and the checker's guesses (`howing` → `flowing`, never
+  `tlowing`). Evidence never questions a known word (`specify` →
+  `specity`). Notices the reviewer confirms away ([확인], kept per kind
+  and line text until the line changes): a headword already in the
+  library (meanings merge) and a correctly spelled new headword one edit
+  or confusable glyphs from a library headword, offering it as a fix.
+  Automatic changes (wrap joins, removed hanja) are also confirmable.
+  Meaning: wrap spaces, Latin/digits
   outside brackets, unbalanced parentheses, low confidence, and a meaning
   one syllable from the same headword's existing meaning; `.`/`·` are read
   reliably and never flagged. The library index (`OCRLibraryIndex`:

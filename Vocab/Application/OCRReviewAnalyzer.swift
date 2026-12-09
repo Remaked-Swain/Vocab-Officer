@@ -26,14 +26,17 @@ struct OCRReviewItem: Identifiable, Equatable, Sendable {
     }
 
     enum Kind: String, Equatable, Sendable {
-        /// Informational: a wrap was joined without a space automatically.
+        /// Automatic: a wrap was joined without a space.
         case autoJoinedWrap
-        /// Informational: the headword is new but close to an existing one.
+        /// Automatic: a parenthesized hanja gloss was removed.
+        case removedHanja
+        /// Notice: a correctly spelled new headword is close to an existing one.
         case newWordNearExisting
+        /// Notice: the headword is already in the library; meanings merge.
+        case existingWord
         case hangulInHeadword
         case confusableGlyphs
         case unknownSpelling
-        case readingDisagreement
         case lowConfidence
         case wrapSpace
         case strayLatinOrDigit
@@ -57,10 +60,32 @@ struct OCRReviewItem: Identifiable, Equatable, Sendable {
 
     var id: String { "\(lineNumber)|\(kind.rawValue)|\(excerpt)" }
 
-    /// A likely recognition error, as opposed to a note on an automatic join
-    /// or a merge preview.
+    /// A change OCR made on its own, listed so it can be undone.
+    var isAutomaticChange: Bool {
+        kind == .autoJoinedWrap || kind == .removedHanja
+    }
+
+    /// A likely recognition error, as opposed to an automatic change or a
+    /// notice about the library.
     var isSuspicion: Bool {
-        kind != .autoJoinedWrap && kind != .newWordNearExisting
+        !isAutomaticChange && kind != .newWordNearExisting && kind != .existingWord
+    }
+
+    /// Whether the reviewer can confirm the item away without editing the
+    /// line. Suspicions leave only when the line is fixed or no longer
+    /// suspicious.
+    var isDismissible: Bool {
+        !isSuspicion
+    }
+
+    /// Identifies a dismissal across line moves: the same kind on the same
+    /// line text stays confirmed, and editing the line asks again.
+    var dismissalKey: String {
+        Self.dismissalKey(kind: kind, line: line)
+    }
+
+    static func dismissalKey(kind: Kind, line: String) -> String {
+        "\(kind.rawValue)|\(line)"
     }
 }
 
@@ -88,8 +113,6 @@ enum OCRReviewAnalyzer {
     /// Vision's accurate model reports 1.0, 0.5 or 0.3 for most lines; the
     /// lowest band is where misreads cluster.
     static let lowConfidenceThreshold: Float = 0.4
-    /// Fewer than three of four tile readings agreeing is a contested read.
-    static let contestedVoteShare = 0.75
     static let maximumFixes = 3
 
     static func headwords(in text: String) -> [String] {
@@ -175,10 +198,6 @@ enum OCRReviewAnalyzer {
         let term = line.term.lowercased()
         let isInLibrary = context.library.contains(term)
         let isKnownSpelling = context.spelling[term]?.isKnown ?? true
-        // Vision's alternatives for a correct word are mostly misreads of it
-        // (`specify` → `specity`), so evidence alone never questions a word
-        // the dictionary or the library already knows.
-        let isKnownWord = isInLibrary || isKnownSpelling
         var items: [OCRReviewItem] = []
         func add(_ kind: OCRReviewItem.Kind, _ reason: String, fixes: [String]) {
             items.append(item(line, .headword, kind, reason, excerpt: line.term, fixes: termFixes(fixes, for: line)))
@@ -190,41 +209,60 @@ enum OCRReviewAnalyzer {
         if term.contains(where: \.isNumber) {
             add(.confusableGlyphs, "표제어에 숫자가 있습니다. 0/O, 1/l 같은 혼동 글자인지 확인하세요.", fixes: confusableVariants(of: term))
         }
-        if let evidence, !isKnownWord {
-            let termEvidence = evidence.termEvidence
-            if let other = termEvidence.otherPassReading.flatMap(normalizedTerm), other != term {
-                add(.readingDisagreement, "두 인식 결과가 다릅니다: \(other)", fixes: [other])
-            } else if let share = termEvidence.voteShare, share < contestedVoteShare {
-                add(.readingDisagreement, "타일별 인식 결과가 엇갈립니다.", fixes: termEvidence.alternatives.compactMap(normalizedTerm))
-            }
-            if let confidence = termEvidence.confidence, confidence < lowConfidenceThreshold {
-                add(.lowConfidence, "인식 신뢰도가 낮습니다(\(Int(confidence * 100))%).", fixes: termEvidence.alternatives.compactMap(normalizedTerm))
-            }
+        if isInLibrary {
+            add(.existingWord, "이미 단어장에 있는 단어입니다. 새 뜻만 합쳐집니다.", fixes: [])
+            return items
         }
-        if !isInLibrary {
-            let near = context.library.nearHeadwords(of: term)
-            if !isKnownSpelling {
-                add(.unknownSpelling, "사전에 없는 철자입니다.", fixes: spellingFixes(for: term, evidence: evidence, near: near, context: context))
-            } else if let existing = near.first {
-                // A correctly spelled new word is usually a real new word:
-                // note the neighbour, never offer to overwrite it.
-                add(.newWordNearExisting, "새 단어로 등록됩니다. 비슷한 기존 단어: \(existing)", fixes: [])
-            }
+        let near = context.library.nearHeadwords(of: term)
+        if !isKnownSpelling {
+            // Vision's evidence only feeds the fixes of a misspelled word: its
+            // alternatives for a correct word are misreads of it (`specify` →
+            // `specity`), and an unchecked one is never offered (`tlowing`).
+            add(.unknownSpelling, unknownSpellingReason(evidence?.termEvidence), fixes: spellingFixes(for: term, evidence: evidence, near: near, context: context))
+        } else if let existing = near.first {
+            add(.newWordNearExisting, "새 단어로 등록됩니다. 비슷한 기존 단어: \(existing)", fixes: near)
         }
         return items
     }
 
-    /// Likely right readings of a misspelled headword: Vision's alternatives
-    /// and confusable-glyph variants that are known spellings or library
-    /// headwords, then near library headwords, then the spell checker.
+    private static func unknownSpellingReason(_ evidence: OCRTokenEvidence?) -> String {
+        guard let confidence = evidence?.confidence, confidence < lowConfidenceThreshold else {
+            return "사전에 없는 철자입니다."
+        }
+        return "사전에 없는 철자입니다. 인식 신뢰도도 낮습니다(\(Int(confidence * 100))%)."
+    }
+
+    /// Readings worth spell-checking for a misspelled headword: Vision's
+    /// alternatives, the other pass's reading and confusable-glyph variants.
+    static func readingCandidates(of term: String, evidence: OCRTokenEvidence?) -> [String] {
+        let vision = ((evidence?.alternatives ?? []) + [evidence?.otherPassReading].compactMap { $0 }).compactMap(normalizedTerm)
+        var candidates: [String] = []
+        for candidate in vision + confusableVariants(of: term) where candidate != term && !candidates.contains(candidate) {
+            candidates.append(candidate)
+        }
+        return candidates
+    }
+
+    /// Reading candidates of every misspelled headword in the text, for the
+    /// spell checker to judge before analysis offers any of them.
+    static func readingCandidates(in text: String, context: OCRReviewContext) -> [String] {
+        parsedLines(in: text).flatMap { line -> [String] in
+            let term = line.term.lowercased()
+            guard context.spelling[term]?.isKnown == false, !context.library.contains(term) else { return [] }
+            return readingCandidates(of: term, evidence: context.evidenceByLine[line.text]?.termEvidence)
+        }
+    }
+
+    /// Likely right readings of a misspelled headword, every one a library
+    /// headword or a known spelling: checked reading candidates, then near
+    /// library headwords, then the spell checker's guesses.
     private static func spellingFixes(
         for term: String,
         evidence: OCRRowEvidence?,
         near: [String],
         context: OCRReviewContext
     ) -> [String] {
-        let readings = (evidence?.termEvidence.alternatives ?? []).compactMap(normalizedTerm) + confusableVariants(of: term)
-        let plausible = readings.filter { reading in
+        let plausible = readingCandidates(of: term, evidence: evidence?.termEvidence).filter { reading in
             context.library.contains(reading) || context.spelling[reading]?.isKnown == true
         }
         return plausible + near + (context.spelling[term]?.guesses.map { $0.lowercased() } ?? [])
@@ -233,7 +271,8 @@ enum OCRReviewAnalyzer {
     /// Headwords obtained by swapping one confusable glyph group.
     static func confusableVariants(of term: String) -> [String] {
         let swaps: [(String, String)] = [
-            ("rn", "m"), ("m", "rn"), ("cl", "d"), ("vv", "w"),
+            // `fl` merges into `h` at small sizes (`flowing` read as `howing`).
+            ("rn", "m"), ("m", "rn"), ("cl", "d"), ("vv", "w"), ("h", "fl"),
             ("1", "l"), ("l", "i"), ("i", "l"), ("0", "o"), ("5", "s")
         ]
         var variants: [String] = []
@@ -307,6 +346,16 @@ enum OCRReviewAnalyzer {
                     add(.autoJoinedWrap, "줄바꿈을 공백 없이 자동 결합했습니다.", excerpt: before + after, replacing: before + after, with: "\(before) \(after)")
                 } else if endsWithHangulSyllable(before), startsWithHangulSyllable(after) {
                     add(.wrapSpace, "줄바꿈 자리의 공백이 단어를 나눴을 수 있습니다.", excerpt: "\(before) \(after)", replacing: "\(before) \(after)", with: before + after)
+                }
+            }
+            var listedHanja: Set<String> = []
+            for removal in pieces.flatMap(\.evidence.removedHanja) where listedHanja.insert("\(removal.preceding)(\(removal.hanja))").inserted {
+                let gloss = "(\(removal.hanja))"
+                let reason = "한자 괄호를 지웠습니다: \(gloss)"
+                if removal.preceding.isEmpty {
+                    add(.removedHanja, reason, excerpt: gloss)
+                } else {
+                    add(.removedHanja, reason, excerpt: removal.preceding, replacing: removal.preceding, with: removal.preceding + gloss)
                 }
             }
             let lowPieces = pieces.filter { ($0.evidence.confidence ?? 1) < lowConfidenceThreshold }

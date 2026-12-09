@@ -42,20 +42,47 @@ final class OCRReviewAnalyzerTests: XCTestCase {
         XCTAssertNil(OCRReviewAnalyzer.applying(try XCTUnwrap(item.fixes.first), of: item, to: "0001-mOdel-모형"))
     }
 
-    func testPassDisagreementAndLowConfidenceComeFromRecognitionEvidence() {
-        let line = "0001-ditch-도랑"
+    func testMisspelledHeadwordIsOfferedOnlyKnownSpellingsAsOneItem() throws {
+        let line = "0001-howing-흐르는"
         let evidence = row(
-            term: "ditch",
-            termEvidence: OCRTokenEvidence(confidence: 0.3, alternatives: ["clitch"], otherPassReading: "aitch", voteShare: nil),
-            pieces: [piece("도랑")]
+            term: "howing",
+            termEvidence: OCRTokenEvidence(confidence: 0.3, alternatives: ["tlowing"], otherPassReading: "bowinq", voteShare: 0.5),
+            pieces: [piece("흐르는")]
+        )
+        let spelling: [String: OCRSpellingVerdict] = [
+            "howing": .init(isKnown: false, guesses: ["showing"]),
+            "tlowing": .init(isKnown: false, guesses: []),
+            "bowinq": .init(isKnown: false, guesses: []),
+            "flowing": .init(isKnown: true, guesses: [])
+        ]
+
+        let items = analyze(line, evidence: [line: evidence], spelling: spelling)
+
+        XCTAssertEqual(items.filter { $0.field == .headword }.map(\.kind), [.unknownSpelling])
+        let item = try XCTUnwrap(items.first)
+        XCTAssertEqual(item.fixes.map(\.label), ["flowing", "showing"])
+        XCTAssertTrue(item.reason.contains("30%"))
+    }
+
+    func testReadingCandidatesAreCollectedOnlyForMisspelledHeadwords() {
+        let line = "0001-howing-흐르는"
+        let evidence = row(
+            term: "howing",
+            termEvidence: OCRTokenEvidence(confidence: 0.3, alternatives: ["tlowing"], otherPassReading: nil, voteShare: nil),
+            pieces: [piece("흐르는")]
+        )
+        let text = line + "\n0002-specify-명시하다"
+        let context = OCRReviewContext(
+            evidenceByLine: [line: evidence],
+            library: .empty,
+            spelling: ["howing": .init(isKnown: false, guesses: []), "specify": .init(isKnown: true, guesses: [])]
         )
 
-        let items = analyze(line, evidence: [line: evidence], spelling: ["ditch": .init(isKnown: false, guesses: [])])
+        let candidates = OCRReviewAnalyzer.readingCandidates(in: text, context: context)
 
-        let disagreement = items.first { $0.kind == .readingDisagreement }
-        XCTAssertEqual(disagreement?.fixes.map(\.label), ["aitch"])
-        let lowConfidence = items.first { $0.kind == .lowConfidence && $0.field == .headword }
-        XCTAssertEqual(lowConfidence?.fixes.map(\.label), ["clitch"])
+        XCTAssertEqual(candidates.first, "tlowing")
+        XCTAssertTrue(candidates.contains("flowing"))
+        XCTAssertFalse(candidates.contains { $0.hasPrefix("spec") })
     }
 
     func testKnownWordIsNotQuestionedByItsMisreadAlternatives() {
@@ -68,10 +95,13 @@ final class OCRReviewAnalyzerTests: XCTestCase {
         let library = OCRLibraryIndex(entries: [.init(term: "specify", meanings: ["명시하다"])])
 
         XCTAssertEqual(analyze(line, evidence: [line: evidence], spelling: ["specify": .init(isKnown: true, guesses: [])]), [])
-        XCTAssertEqual(analyze(line, evidence: [line: evidence], library: library, spelling: ["specify": .init(isKnown: false, guesses: [])]), [])
+        XCTAssertEqual(
+            analyze(line, evidence: [line: evidence], library: library, spelling: ["specify": .init(isKnown: false, guesses: [])]).map(\.kind),
+            [.existingWord]
+        )
     }
 
-    func testEditedLineLosesItsEvidenceButKeepsTextChecks() {
+    func testEditedLineLosesItsEvidenceButKeepsTextChecks() throws {
         let evidence = row(
             term: "ditch",
             termEvidence: OCRTokenEvidence(confidence: 0.3, alternatives: [], otherPassReading: "aitch", voteShare: nil),
@@ -84,8 +114,9 @@ final class OCRReviewAnalyzerTests: XCTestCase {
             spelling: ["ditch": .init(isKnown: false, guesses: [])]
         )
 
-        XCTAssertFalse(items.contains { $0.kind == .readingDisagreement || $0.kind == .lowConfidence })
-        XCTAssertTrue(items.contains { $0.kind == .unknownSpelling })
+        let spelling = try XCTUnwrap(items.first { $0.kind == .unknownSpelling })
+        XCTAssertEqual(spelling.reason, "사전에 없는 철자입니다.", "the confidence came from evidence the edit dropped")
+        XCTAssertFalse(items.contains { $0.kind == .lowConfidence })
     }
 
     func testUnknownSpellingSuggestsConfusableLibraryHeadwordWithoutASeparateMergeNote() {
@@ -102,20 +133,24 @@ final class OCRReviewAnalyzerTests: XCTestCase {
         XCTAssertFalse(items.contains { $0.kind == .newWordNearExisting })
     }
 
-    func testCorrectlySpelledNewWordNearAnExistingOneIsNotedWithoutAFix() {
+    func testCorrectlySpelledNewWordNearAnExistingOneIsADismissibleNoticeOfferingIt() {
         let library = OCRLibraryIndex(entries: [.init(term: "word", meanings: ["단어"])])
 
         let merge = analyze("ward\t병동", library: library, spelling: ["ward": .init(isKnown: true, guesses: [])])
             .first { $0.kind == .newWordNearExisting }
 
         XCTAssertEqual(merge?.isSuspicion, false)
-        XCTAssertEqual(merge?.fixes, [])
+        XCTAssertEqual(merge?.isDismissible, true)
+        XCTAssertEqual(merge?.fixes.map(\.replacementLine), ["word\t병동"])
     }
 
-    func testKnownOrExistingHeadwordRaisesNothing() {
+    func testExistingHeadwordIsADismissibleMergeNoticeAndNewKnownWordRaisesNothing() {
         let library = OCRLibraryIndex(entries: [.init(term: "model", meanings: ["모형"])])
 
-        XCTAssertEqual(analyze("model\t모형", library: library, spelling: ["model": .init(isKnown: true, guesses: [])]), [])
+        let items = analyze("model\t모형", library: library, spelling: ["model": .init(isKnown: true, guesses: [])])
+
+        XCTAssertEqual(items.map(\.kind), [.existingWord])
+        XCTAssertEqual(items.first?.isDismissible, true)
         XCTAssertEqual(analyze("adopt\t채택하다", spelling: ["adopt": .init(isKnown: true, guesses: [])]), [])
     }
 
@@ -136,6 +171,25 @@ final class OCRReviewAnalyzerTests: XCTestCase {
         XCTAssertEqual(item.excerpt, "중요하다")
         let undo = try XCTUnwrap(item.fixes.first)
         XCTAssertEqual(OCRReviewAnalyzer.applying(undo, of: item, to: line), "0001-issue-일, 문제, 중요 하다, 물질")
+    }
+
+    func testRemovedHanjaIsListedAsAnAutomaticChangeWithAnUndo() throws {
+        let line = "0001-specify-명시하다, 지정하다"
+        let removal = OCRRemovedHanja(preceding: "명시하다", hanja: "明示")
+        var evidence = OCRTokenEvidence.none
+        evidence.removedHanja = [removal]
+        let rowEvidence = OCRRowEvidence(
+            term: "specify",
+            termEvidence: evidence,
+            meaningPieces: [OCRMeaningPiece(text: "명시하다, 지정하다", startsNewLine: false, evidence: evidence)]
+        )
+
+        let item = try XCTUnwrap(analyze(line, evidence: [line: rowEvidence]).first { $0.kind == .removedHanja })
+
+        XCTAssertTrue(item.isAutomaticChange)
+        XCTAssertTrue(item.isDismissible)
+        let undo = try XCTUnwrap(item.fixes.first)
+        XCTAssertEqual(OCRReviewAnalyzer.applying(undo, of: item, to: line), "0001-specify-명시하다(明示), 지정하다")
     }
 
     func testUnjoinedWrapBetweenHangulWordsIsSuggestedForJoining() throws {
@@ -225,8 +279,30 @@ final class OCRReviewAnalyzerTests: XCTestCase {
         try await waitUntil { !session.items.isEmpty }
 
         XCTAssertEqual(session.items.map(\.kind), [.autoJoinedWrap])
-        XCTAssertEqual(session.autoJoinCount, 1)
-        XCTAssertEqual(session.suspicionCount, 0)
+        XCTAssertEqual(session.automaticChangeCount, 1)
+        XCTAssertEqual(session.reviewCount, 0)
+    }
+
+    @MainActor
+    func testDismissedNoticeStaysAwayUntilItsLineChanges() async throws {
+        let session = OCRReviewSession(spellChecker: RecordingSpellChecker(), debounce: .zero)
+        session.useLibrary(OCRLibraryIndex(entries: [.init(term: "model", meanings: ["모형"])]), revision: 1)
+        session.textDidChange("model\t모형")
+        try await waitUntil { !session.items.isEmpty }
+        let notice = try XCTUnwrap(session.items.first)
+        XCTAssertEqual(notice.kind, .existingWord)
+        XCTAssertEqual(session.reviewCount, 1)
+
+        session.dismiss(notice)
+        XCTAssertEqual(session.items, [])
+        XCTAssertEqual(session.reviewCount, 0)
+
+        session.textDidChange("model\t모형\nadopt\t채택하다")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(session.items, [], "moving lines keeps the confirmation")
+        session.textDidChange("model\t모형, 본보기")
+        try await waitUntil { !session.items.isEmpty }
+        XCTAssertEqual(session.items.map(\.kind), [.existingWord], "an edited line asks again")
     }
 
     // MARK: Performance

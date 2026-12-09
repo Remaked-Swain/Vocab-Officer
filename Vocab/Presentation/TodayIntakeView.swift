@@ -172,10 +172,10 @@ struct TodayIntakeView: View {
         let items = review.items
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                Text("검토 필요 항목 \(review.suspicionCount)개")
+                Text("검토 필요 항목 \(review.reviewCount)개")
                     .font(.headline)
-                if review.autoJoinCount > 0 {
-                    Text("자동 결합 \(review.autoJoinCount)개")
+                if review.automaticChangeCount > 0 {
+                    Text("자동 수정 \(review.automaticChangeCount)개")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -228,9 +228,15 @@ struct TodayIntakeView: View {
             }
             Spacer()
             ForEach(item.fixes, id: \.label) { fix in
-                Button(item.kind == .autoJoinedWrap ? "되돌리기: \(fix.label)" : "적용: \(fix.label)") {
+                Button(item.isAutomaticChange ? "되돌리기: \(fix.label)" : "적용: \(fix.label)") {
                     apply(fix, of: item)
                 }
+            }
+            if item.isDismissible {
+                Button("확인") {
+                    review.dismiss(item)
+                }
+                .help("확인했으면 목록에서 지웁니다")
             }
         }
         .padding(8)
@@ -260,6 +266,11 @@ struct TodayIntakeView: View {
             message = "'\(item.term)' 줄이 바뀌어 제안을 적용하지 않았습니다. 목록이 갱신되면 다시 시도하세요."
             isError = true
             return
+        }
+        if item.kind == .newWordNearExisting {
+            // Choosing the existing word is the confirmation; its merge
+            // notice would only ask again.
+            review.dismiss(kind: .existingWord, line: fix.replacementLine)
         }
         pastedText = updated
     }
