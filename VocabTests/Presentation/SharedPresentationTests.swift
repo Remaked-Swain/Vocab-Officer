@@ -37,6 +37,25 @@ final class SharedPresentationTests: XCTestCase {
         XCTAssertEqual(ChoiceOptionAppearance.resolve(option: other, selectedAnswer: selected, isJudged: true), .dimmed)
     }
 
+    func testAutoAdvanceAcknowledgesCorrectBrieflyAndLeavesTimeToReadMisses() throws {
+        let correct = try XCTUnwrap(TestAutoAdvancePolicy.countdown(for: .correct, isVoiceOverEnabled: false))
+        let incorrect = try XCTUnwrap(TestAutoAdvancePolicy.countdown(for: .incorrect, isVoiceOverEnabled: false))
+        let unknown = try XCTUnwrap(TestAutoAdvancePolicy.countdown(for: .unknown, isVoiceOverEnabled: false))
+
+        XCTAssertEqual(correct.delay, .milliseconds(800))
+        XCTAssertEqual(correct.seconds, 0.8, accuracy: 0.000_001)
+        XCTAssertEqual(incorrect.delay, .seconds(4))
+        XCTAssertEqual(unknown.delay, incorrect.delay)
+        // Each countdown is a distinct run, so a new judgement restarts the timer.
+        XCTAssertNotEqual(correct.id, TestAutoAdvancePolicy.countdown(for: .correct, isVoiceOverEnabled: false)?.id)
+    }
+
+    func testAutoAdvanceNeverCountsDownUnderVoiceOver() {
+        for result in FinalResult.judgementOrder {
+            XCTAssertNil(TestAutoAdvancePolicy.countdown(for: result, isVoiceOverEnabled: true))
+        }
+    }
+
     func testJudgementOrderCoversEveryResultWithDistinctKoreanTitles() {
         XCTAssertEqual(FinalResult.judgementOrder, [.correct, .incorrect, .unknown])
         XCTAssertEqual(FinalResult.judgementOrder.map(\.title), ["정답", "오답", "모름"])

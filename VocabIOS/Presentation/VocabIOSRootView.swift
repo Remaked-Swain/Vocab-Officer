@@ -837,6 +837,8 @@ private struct VocabIOSTestRunnerView: View {
     @State private var tally = TestSessionTally()
     @State private var isCompleted = false
     @State private var completedTodayCount: Int?
+    @State private var autoAdvance: TestAutoAdvanceCountdown?
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
     @FocusState private var answerFocused: Bool
 
     private var question: SessionQuestion? {
@@ -908,6 +910,12 @@ private struct VocabIOSTestRunnerView: View {
                 }
             }
             .onAppear { answerFocused = question.format == .typed }
+            .task(id: autoAdvance?.id) {
+                guard let countdown = autoAdvance else { return }
+                try? await Task.sleep(for: countdown.delay)
+                guard !Task.isCancelled, autoAdvance?.id == countdown.id else { return }
+                commitAndAdvance()
+            }
         } else {
             ContentUnavailableView(
                 "출제 문항이 없습니다",
@@ -938,38 +946,21 @@ private struct VocabIOSTestRunnerView: View {
         VStack(alignment: .leading, spacing: 12) {
             JudgementBanner(result: result)
 
-            if result.automaticResult != .unknown {
-                AnswerComparisonView(question: question, submittedAnswer: displayedAnswer(for: question))
-            }
+            AnswerComparisonView(question: question, submittedAnswer: displayedAnswer(for: question))
 
             Divider()
 
-            Picker("최종 판정", selection: Binding(get: { chosenResult ?? result.automaticResult }, set: { chosenResult = $0 })) {
-                ForEach(FinalResult.judgementOrder, id: \.self) { judgement in
-                    Text(judgement.title).tag(judgement)
-                }
+            if let autoAdvance {
+                TestAutoAdvanceControls(
+                    countdown: autoAdvance,
+                    isLastQuestion: index + 1 == run.questions.count,
+                    onPause: { self.autoAdvance = nil },
+                    onAdvance: commitAndAdvance
+                )
+                .id(autoAdvance.id)
+            } else {
+                correctionControls(result, question: question)
             }
-            .pickerStyle(.segmented)
-
-            if (chosenResult ?? result.automaticResult) == .correct && result.automaticResult != .correct {
-                if question.direction == .enToKo {
-                    Picker("확인한 핵심 뜻", selection: $correctedMeaningID) {
-                        ForEach(question.word.correctionCandidateMeanings) { meaning in
-                            Text(meaning.text).tag(Optional(meaning.id))
-                        }
-                    }
-                }
-                Text("iPhone에서는 단어장 원본을 수정하지 않습니다. 이번 답안만 정답으로 기록합니다.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            Button(action: commitAndAdvance) {
-                Text(index + 1 == run.questions.count ? "완료" : "확정 후 다음")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
         }
         .padding(14)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous))
@@ -977,6 +968,36 @@ private struct VocabIOSTestRunnerView: View {
             RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous)
                 .stroke((chosenResult ?? result.automaticResult).tint.opacity(0.35), lineWidth: 1)
         }
+    }
+
+    @ViewBuilder
+    private func correctionControls(_ result: JudgeResult, question: SessionQuestion) -> some View {
+        Picker("최종 판정", selection: Binding(get: { chosenResult ?? result.automaticResult }, set: { chosenResult = $0 })) {
+            ForEach(FinalResult.judgementOrder, id: \.self) { judgement in
+                Text(judgement.title).tag(judgement)
+            }
+        }
+        .pickerStyle(.segmented)
+
+        if (chosenResult ?? result.automaticResult) == .correct && result.automaticResult != .correct {
+            if question.direction == .enToKo {
+                Picker("확인한 핵심 뜻", selection: $correctedMeaningID) {
+                    ForEach(question.word.correctionCandidateMeanings) { meaning in
+                        Text(meaning.text).tag(Optional(meaning.id))
+                    }
+                }
+            }
+            Text("iPhone에서는 단어장 원본을 수정하지 않습니다. 이번 답안만 정답으로 기록합니다.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+
+        Button(action: commitAndAdvance) {
+            Text(index + 1 == run.questions.count ? "완료" : "확정 후 다음")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
     }
 
     private func submitForJudgement() {
@@ -989,6 +1010,7 @@ private struct VocabIOSTestRunnerView: View {
         judgeResult = result
         chosenResult = result.automaticResult
         correctedMeaningID = question.direction == .enToKo ? question.word.defaultCorrectionMeaningID : nil
+        startAutoAdvance(for: result.automaticResult)
     }
 
     private func markUnknown() {
@@ -996,6 +1018,11 @@ private struct VocabIOSTestRunnerView: View {
         judgeResult = JudgeResult(automaticResult: .unknown, matchedMeaningID: nil, isTypoSuggestion: false)
         chosenResult = .unknown
         correctedMeaningID = question.direction == .enToKo ? question.word.defaultCorrectionMeaningID : nil
+        startAutoAdvance(for: .unknown)
+    }
+
+    private func startAutoAdvance(for result: FinalResult) {
+        autoAdvance = TestAutoAdvancePolicy.countdown(for: result, isVoiceOverEnabled: isVoiceOverEnabled)
     }
 
     private func selectChoice(_ option: MultipleChoiceOption) {
@@ -1012,6 +1039,8 @@ private struct VocabIOSTestRunnerView: View {
 
     private func commitAndAdvance() {
         guard let judgeResult, let question else { return }
+        // Any outcome other than moving on (a missing meaning, a save error) leaves the panel paused.
+        autoAdvance = nil
         let final = chosenResult ?? judgeResult.automaticResult
         if final == .correct,
            judgeResult.automaticResult != .correct,

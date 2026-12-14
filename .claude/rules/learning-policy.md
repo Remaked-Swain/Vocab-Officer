@@ -62,7 +62,12 @@ paths:
   indexed by a stable hash of session and word IDs, so sessions rotate
   across every meaning without persisted state or attempt scans.
 - The acknowledgement panel shows headword, all meanings and the submitted
-  answer before confirm/correct; `unknown` is an immediate failure.
+  answer (also for `unknown`, an immediate failure), then commits the
+  automatic judgement on its own after `TestAutoAdvancePolicy`'s fixed delay
+  (correct 0.8 s, incorrect/unknown 4 s; user decision, #51). Correction
+  controls stay hidden while the countdown runs; pause (Esc), Tab or a save
+  failure stops it and restores manual confirm/correct. VoiceOver never
+  counts down.
 - Multiple choice (`QuestionFormat.multipleChoice`): one correct + three
   seeded-shuffled distractors; questions lacking distractors are dropped;
   attempts store the selected label.

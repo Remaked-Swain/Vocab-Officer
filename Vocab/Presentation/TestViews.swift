@@ -143,6 +143,8 @@ struct TestRunnerView: View {
     @State private var tally = TestSessionTally()
     @State private var isCompleted = false
     @State private var completedTodayCount: Int?
+    @State private var autoAdvance: TestAutoAdvanceCountdown?
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
     @FocusState private var focus: FocusTarget?
 
     private var question: SessionQuestion? {
@@ -201,7 +203,7 @@ struct TestRunnerView: View {
                             correctedMeaningID = question.direction == .enToKo
                                 ? question.word.defaultCorrectionMeaningID
                                 : nil
-                            focus = .advance
+                            startAutoAdvance(for: .unknown)
                         }
                         .controlSize(.large)
                         Spacer()
@@ -226,10 +228,17 @@ struct TestRunnerView: View {
                 isActive: question.format == .multipleChoice || judgeResult != nil,
                 onTab: cycleFinalJudgement,
                 onReturn: handleReturnKey,
+                onEscape: pauseAutoAdvance,
                 onDigit: { value in selectChoice(at: value - 1) }
             )
         )
         #endif
+        .task(id: autoAdvance?.id) {
+            guard let countdown = autoAdvance else { return }
+            try? await Task.sleep(for: countdown.delay)
+            guard !Task.isCancelled, autoAdvance?.id == countdown.id else { return }
+            commitAndAdvance()
+        }
         .onAppear {
             updateKeyboardFocus(for: question)
         }
@@ -270,55 +279,21 @@ struct TestRunnerView: View {
     private func resultPanel(_ result: JudgeResult, question: SessionQuestion) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             JudgementBanner(result: result)
-            if result.automaticResult != .unknown {
-                AnswerComparisonView(question: question, submittedAnswer: displayedAnswer(for: question))
-            }
+            AnswerComparisonView(question: question, submittedAnswer: displayedAnswer(for: question))
             Divider()
-            HStack(spacing: 10) {
-                Picker("최종 판정", selection: Binding(get: { chosenResult ?? result.automaticResult }, set: { chosenResult = $0 })) {
-                    ForEach(FinalResult.judgementOrder, id: \.self) { judgement in
-                        Text(judgement.title).tag(judgement)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 360)
-                .focused($focus, equals: .finalJudgement)
-                Button("판정 전환") {
-                    _ = cycleFinalJudgement()
-                }
-                .keyboardShortcut(.tab, modifiers: [])
-                .controlSize(.small)
-                .help("Tab")
-            }
-            if (chosenResult ?? result.automaticResult) == .correct && result.automaticResult != .correct {
-                if question.direction == .enToKo {
-                    Picker("확인한 핵심 뜻", selection: $correctedMeaningID) {
-                        ForEach(question.word.correctionCandidateMeanings) { meaning in
-                            Text(meaning.text).tag(Optional(meaning.id))
-                        }
-                    }
-                    .frame(maxWidth: 420)
-                    .focused($focus, equals: .correctedMeaning)
-                }
-                if question.format == .typed {
-                    Toggle("이 답안을 이후 허용 답안으로 추가", isOn: $addAlias)
-                        .focused($focus, equals: .addAlias)
-                } else {
-                    Text("선택형 보정은 이번 답안의 최종 판정에만 반영합니다.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            HStack(alignment: .center) {
-                Text("Return 확정 · Tab 판정 전환")
+            if let autoAdvance {
+                TestAutoAdvanceControls(
+                    countdown: autoAdvance,
+                    isLastQuestion: index + 1 == run.questions.count,
+                    onPause: { _ = pauseAutoAdvance() },
+                    onAdvance: commitAndAdvance
+                )
+                .id(autoAdvance.id)
+                Text("Return 다음 · Esc 멈춤 · Tab 판정 전환")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Spacer()
-                Button(index + 1 == run.questions.count ? "완료" : "확정 후 다음", action: commitAndAdvance)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .keyboardShortcut(.defaultAction)
-                    .focused($focus, equals: .advance)
+            } else {
+                correctionControls(result, question: question)
             }
         }
         .padding(16)
@@ -326,6 +301,56 @@ struct TestRunnerView: View {
         .overlay {
             RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous)
                 .stroke((chosenResult ?? result.automaticResult).tint.opacity(0.35), lineWidth: 1)
+        }
+    }
+
+    @ViewBuilder
+    private func correctionControls(_ result: JudgeResult, question: SessionQuestion) -> some View {
+        HStack(spacing: 10) {
+            Picker("최종 판정", selection: Binding(get: { chosenResult ?? result.automaticResult }, set: { chosenResult = $0 })) {
+                ForEach(FinalResult.judgementOrder, id: \.self) { judgement in
+                    Text(judgement.title).tag(judgement)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 360)
+            .focused($focus, equals: .finalJudgement)
+            Button("판정 전환") {
+                _ = cycleFinalJudgement()
+            }
+            .keyboardShortcut(.tab, modifiers: [])
+            .controlSize(.small)
+            .help("Tab")
+        }
+        if (chosenResult ?? result.automaticResult) == .correct && result.automaticResult != .correct {
+            if question.direction == .enToKo {
+                Picker("확인한 핵심 뜻", selection: $correctedMeaningID) {
+                    ForEach(question.word.correctionCandidateMeanings) { meaning in
+                        Text(meaning.text).tag(Optional(meaning.id))
+                    }
+                }
+                .frame(maxWidth: 420)
+                .focused($focus, equals: .correctedMeaning)
+            }
+            if question.format == .typed {
+                Toggle("이 답안을 이후 허용 답안으로 추가", isOn: $addAlias)
+                    .focused($focus, equals: .addAlias)
+            } else {
+                Text("선택형 보정은 이번 답안의 최종 판정에만 반영합니다.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        HStack(alignment: .center) {
+            Text("Return 확정 · Tab 판정 전환")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button(index + 1 == run.questions.count ? "완료" : "확정 후 다음", action: commitAndAdvance)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .focused($focus, equals: .advance)
         }
     }
 
@@ -339,7 +364,19 @@ struct TestRunnerView: View {
         judgeResult = result
         chosenResult = result.automaticResult
         correctedMeaningID = question.direction == .enToKo ? question.word.defaultCorrectionMeaningID : nil
+        startAutoAdvance(for: result.automaticResult)
+    }
+
+    private func startAutoAdvance(for result: FinalResult) {
         focus = nil
+        autoAdvance = TestAutoAdvancePolicy.countdown(for: result, isVoiceOverEnabled: isVoiceOverEnabled)
+    }
+
+    /// Stops the countdown and reveals the correction controls; false when none ran.
+    private func pauseAutoAdvance() -> Bool {
+        guard autoAdvance != nil else { return false }
+        autoAdvance = nil
+        return true
     }
 
     private func selectChoice(at offset: Int) -> Bool {
@@ -367,6 +404,8 @@ struct TestRunnerView: View {
         let order = FinalResult.judgementOrder
         let current = chosenResult ?? judgeResult.automaticResult
         guard let index = order.firstIndex(of: current) else { return false }
+        // Changing the judgement means the user is correcting, so never auto-commit it.
+        autoAdvance = nil
         chosenResult = order[(index + 1) % order.count]
         focus = nil
         notice = nil
@@ -385,6 +424,8 @@ struct TestRunnerView: View {
 
     private func commitAndAdvance() {
         guard let judgeResult, let question else { return }
+        // Any outcome other than moving on (a missing meaning, a save error) leaves the panel paused.
+        autoAdvance = nil
         let final = chosenResult ?? judgeResult.automaticResult
         if final == .correct,
            judgeResult.automaticResult != .correct,
@@ -549,6 +590,7 @@ private struct TestKeyCaptureView: NSViewRepresentable {
     let isActive: Bool
     let onTab: () -> Bool
     let onReturn: () -> Bool
+    let onEscape: () -> Bool
     let onDigit: (Int) -> Bool
 
     func makeNSView(context: Context) -> KeyCaptureNSView {
@@ -559,6 +601,7 @@ private struct TestKeyCaptureView: NSViewRepresentable {
         nsView.isActive = isActive
         nsView.onTab = onTab
         nsView.onReturn = onReturn
+        nsView.onEscape = onEscape
         nsView.onDigit = onDigit
         Task { @MainActor [weak nsView] in
             guard let nsView, isActive, nsView.window?.firstResponder !== nsView else { return }
@@ -570,6 +613,7 @@ private struct TestKeyCaptureView: NSViewRepresentable {
         var isActive = false
         var onTab: (() -> Bool)?
         var onReturn: (() -> Bool)?
+        var onEscape: (() -> Bool)?
         var onDigit: ((Int) -> Bool)?
 
         override var acceptsFirstResponder: Bool { true }
@@ -591,6 +635,9 @@ private struct TestKeyCaptureView: NSViewRepresentable {
                 return
             }
             if [36, 76].contains(event.keyCode), onReturn?() == true {
+                return
+            }
+            if event.keyCode == 53, onEscape?() == true {
                 return
             }
             if let character = event.charactersIgnoringModifiers?.first,

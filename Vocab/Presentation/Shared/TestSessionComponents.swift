@@ -24,6 +24,77 @@ struct TestSessionTally: Equatable {
     }
 }
 
+/// How long a judged answer stays on screen before it is committed without a
+/// second tap. A correct answer only needs acknowledgement; a miss leaves time
+/// to read the registered meanings. The final result still comes from the
+/// automatic judgement, so this decides pacing only, never grading.
+enum TestAutoAdvancePolicy {
+    static func delay(for result: FinalResult) -> Duration {
+        switch result {
+        case .correct: .milliseconds(800)
+        case .incorrect, .unknown: .seconds(4)
+        }
+    }
+
+    /// VoiceOver cannot finish reading the panel in time, so it keeps the
+    /// manual confirmation instead of a countdown.
+    static func countdown(for result: FinalResult, isVoiceOverEnabled: Bool) -> TestAutoAdvanceCountdown? {
+        guard !isVoiceOverEnabled else { return nil }
+        return TestAutoAdvanceCountdown(delay: delay(for: result))
+    }
+}
+
+/// One automatic-advance run. A fresh `id` restarts the timer task and the bar;
+/// clearing the countdown pauses it and reveals the correction controls.
+struct TestAutoAdvanceCountdown: Equatable {
+    let id = UUID()
+    let delay: Duration
+
+    var seconds: Double {
+        let components = delay.components
+        return Double(components.seconds) + Double(components.attoseconds) / 1e18
+    }
+}
+
+/// Progress bar plus pause and advance actions shown while a countdown runs.
+struct TestAutoAdvanceControls: View {
+    let countdown: TestAutoAdvanceCountdown
+    let isLastQuestion: Bool
+    let onPause: () -> Void
+    let onAdvance: () -> Void
+    @State private var progress = 0.0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Capsule()
+                .fill(.quaternary)
+                .frame(height: 6)
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(.tint)
+                        .scaleEffect(x: progress, anchor: .leading)
+                }
+                .accessibilityHidden(true)
+            HStack(spacing: 12) {
+                Button("멈춤", action: onPause)
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
+                    .help("Esc · 자동 진행을 멈추고 판정을 보정합니다")
+                Spacer(minLength: 0)
+                Button(isLastQuestion ? "완료" : "다음", action: onAdvance)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+            .controlSize(.large)
+        }
+        .onAppear {
+            withAnimation(.linear(duration: countdown.seconds)) {
+                progress = 1
+            }
+        }
+    }
+}
+
 /// How a multiple-choice option is drawn before and after judgement.
 enum ChoiceOptionAppearance: Equatable {
     case idle
