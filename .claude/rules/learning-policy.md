@@ -61,13 +61,22 @@ paths:
   nonblank core meanings (else any nonblank active meaning) in UUID order,
   indexed by a stable hash of session and word IDs, so sessions rotate
   across every meaning without persisted state or attempt scans.
-- The acknowledgement panel shows headword, all meanings and the submitted
-  answer (also for `unknown`, an immediate failure), then commits the
-  automatic judgement on its own after `TestAutoAdvancePolicy`'s fixed delay
-  (correct 0.8 s, incorrect/unknown 4 s; user decision, #51). Correction
-  controls stay hidden while the countdown runs; pause (Esc), Tab or a save
-  failure stops it and restores manual confirm/correct. VoiceOver never
-  counts down.
+- During a test the feedback panel shows headword, all meanings and the
+  submitted answer (also for `unknown`, an immediate failure), then moves on
+  after `TestAutoAdvancePolicy`'s fixed delay (correct 0.8 s,
+  incorrect/unknown 4 s) or at once on Return/다음. It has no correction
+  controls. The countdown stops (manual 다음 only) under VoiceOver or while
+  the window/scene is inactive; Reduce Motion or Low Power Mode shows static
+  text instead of the animated bar. (User decisions, #51.)
+- A test is one unit: answers stay in memory (`PendingSessionAnswer`) until
+  the end-of-test review, where every answer (misses first) can be
+  corrected, then `completeSession(_:answers:date:)` saves all attempts and
+  the completion in one save. Every attempt takes the completion time, so a
+  test crossing midnight counts on one Seoul day. A failed save rolls the
+  context back so a retry records the edited answers. Closing before
+  completion asks first and records no attempt, alias or completion; the
+  session start and its presentation exposure stay, so rotation still
+  counts the words as shown.
 - Multiple choice (`QuestionFormat.multipleChoice`): one correct + three
   seeded-shuffled distractors; questions lacking distractors are dropped;
   attempts store the selected label.

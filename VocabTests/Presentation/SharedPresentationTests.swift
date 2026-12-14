@@ -44,7 +44,9 @@ final class SharedPresentationTests: XCTestCase {
 
         XCTAssertEqual(correct.delay, .milliseconds(800))
         XCTAssertEqual(correct.seconds, 0.8, accuracy: 0.000_001)
+        XCTAssertEqual(correct.staticDescription, "곧 다음 문항")
         XCTAssertEqual(incorrect.delay, .seconds(4))
+        XCTAssertEqual(incorrect.staticDescription, "4초 후 다음 문항")
         XCTAssertEqual(unknown.delay, incorrect.delay)
         // Each countdown is a distinct run, so a new judgement restarts the timer.
         XCTAssertNotEqual(correct.id, TestAutoAdvancePolicy.countdown(for: .correct, isVoiceOverEnabled: false)?.id)

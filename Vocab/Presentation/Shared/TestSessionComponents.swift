@@ -7,6 +7,15 @@ struct TestSessionTally: Equatable {
     /// answer twice.
     private var results: [Int: FinalResult] = [:]
 
+    init() {}
+
+    /// The final results of a reviewed test, in question order.
+    init(answers: [PendingSessionAnswer]) {
+        for (offset, answer) in answers.enumerated() {
+            results[offset] = answer.finalResult
+        }
+    }
+
     var total: Int { results.count }
 
     func count(of result: FinalResult) -> Int {
@@ -24,10 +33,10 @@ struct TestSessionTally: Equatable {
     }
 }
 
-/// How long a judged answer stays on screen before it is committed without a
-/// second tap. A correct answer only needs acknowledgement; a miss leaves time
-/// to read the registered meanings. The final result still comes from the
-/// automatic judgement, so this decides pacing only, never grading.
+/// How long a judged answer stays on screen before the next question appears.
+/// A correct answer only needs acknowledgement; a miss leaves time to read the
+/// registered meanings. Pacing only: answers are corrected and saved in the
+/// end-of-test review, never during the countdown.
 enum TestAutoAdvancePolicy {
     static func delay(for result: FinalResult) -> Duration {
         switch result {
@@ -45,7 +54,7 @@ enum TestAutoAdvancePolicy {
 }
 
 /// One automatic-advance run. A fresh `id` restarts the timer task and the bar;
-/// clearing the countdown pauses it and reveals the correction controls.
+/// clearing it (VoiceOver, an inactive scene) leaves only the manual advance.
 struct TestAutoAdvanceCountdown: Equatable {
     let id = UUID()
     let delay: Duration
@@ -54,44 +63,175 @@ struct TestAutoAdvanceCountdown: Equatable {
         let components = delay.components
         return Double(components.seconds) + Double(components.attoseconds) / 1e18
     }
+
+    /// Static wording used instead of the animated bar when motion is reduced.
+    var staticDescription: String {
+        let wholeSeconds = Int(seconds.rounded())
+        return wholeSeconds >= 2 ? "\(wholeSeconds)초 후 다음 문항" : "곧 다음 문항"
+    }
 }
 
-/// Progress bar plus pause and advance actions shown while a countdown runs.
+/// Countdown indicator and the one advance action, identical on both platforms.
+/// Reduce Motion or Low Power Mode swaps the animated bar for static text.
 struct TestAutoAdvanceControls: View {
-    let countdown: TestAutoAdvanceCountdown
+    let countdown: TestAutoAdvanceCountdown?
     let isLastQuestion: Bool
-    let onPause: () -> Void
     let onAdvance: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reducesMotion
     @State private var progress = 0.0
+    @State private var isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let countdown {
+                if reducesMotion || isLowPowerModeEnabled {
+                    Text(countdown.staticDescription)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Capsule()
+                        .fill(.quaternary)
+                        .frame(height: 6)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(.tint)
+                                .scaleEffect(x: progress, anchor: .leading)
+                        }
+                        .accessibilityHidden(true)
+                        .onAppear {
+                            withAnimation(.linear(duration: countdown.seconds)) {
+                                progress = 1
+                            }
+                        }
+                }
+            }
+            Spacer(minLength: 0)
+            Button(isLastQuestion ? "답안 검토" : "다음", action: onAdvance)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+        }
+        .task {
+            for await _ in NotificationCenter.default.notifications(named: .NSProcessInfoPowerStateDidChange) {
+                isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
+        }
+    }
+}
+
+/// End-of-test review: every answer of the run, misses first, editable before
+/// the whole test is saved at once. Holds display and input only; validation
+/// and persistence stay in `PendingSessionAnswer` and `LearningCoordinator`.
+struct TestAnswerReviewView: View {
+    @Binding var answers: [PendingSessionAnswer]
+    /// Approved answers change the vocabulary, which only the Mac may author.
+    let allowsAcceptedAlias: Bool
+    let notice: String?
+    let onFinish: () -> Void
+
+    var body: some View {
+        let missIndices = answers.indices.filter { answers[$0].judgement.automaticResult != .correct }
+        let correctIndices = answers.indices.filter { answers[$0].judgement.automaticResult == .correct }
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("답안 검토")
+                    .font(.title2.weight(.bold))
+                Text("판정을 바로잡은 뒤 검토 완료를 누르면 이번 테스트가 한 번에 저장됩니다.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            if !missIndices.isEmpty {
+                section("오답·모름 \(missIndices.count)", indices: missIndices)
+            }
+            if !correctIndices.isEmpty {
+                section("정답 \(correctIndices.count)", indices: correctIndices)
+            }
+            if let notice {
+                Label(notice, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.red)
+            }
+            HStack {
+                Text("보정 \(answers.filter(\.isCorrected).count)건")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                // No Return shortcut: the Return that opened the review must
+                // never also finish it unseen.
+                Button("검토 완료", action: onFinish)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            }
+        }
+    }
+
+    private func section(_ title: String, indices: [Int]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.headline)
+            ForEach(indices, id: \.self) { index in
+                TestAnswerReviewRow(answer: $answers[index], allowsAcceptedAlias: allowsAcceptedAlias)
+            }
+        }
+    }
+}
+
+private struct TestAnswerReviewRow: View {
+    @Binding var answer: PendingSessionAnswer
+    let allowsAcceptedAlias: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Capsule()
-                .fill(.quaternary)
-                .frame(height: 6)
-                .overlay(alignment: .leading) {
-                    Capsule()
-                        .fill(.tint)
-                        .scaleEffect(x: progress, anchor: .leading)
+            AnswerComparisonView(question: answer.question, submittedAnswer: submittedAnswerText)
+            Picker("최종 판정", selection: $answer.finalResult) {
+                ForEach(FinalResult.judgementOrder, id: \.self) { judgement in
+                    Text(judgement.title).tag(judgement)
                 }
-                .accessibilityHidden(true)
-            HStack(spacing: 12) {
-                Button("멈춤", action: onPause)
-                    .buttonStyle(.bordered)
-                    .keyboardShortcut(.cancelAction)
-                    .help("Esc · 자동 진행을 멈추고 판정을 보정합니다")
-                Spacer(minLength: 0)
-                Button(isLastQuestion ? "완료" : "다음", action: onAdvance)
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
             }
-            .controlSize(.large)
-        }
-        .onAppear {
-            withAnimation(.linear(duration: countdown.seconds)) {
-                progress = 1
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 360)
+            if answer.isCorrectedToCorrect {
+                correctionDetails
             }
         }
+        .padding(14)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous)
+                .stroke(answer.finalResult.tint.opacity(answer.isCorrected ? 0.7 : 0.3), lineWidth: answer.isCorrected ? 1.5 : 1)
+        }
+    }
+
+    @ViewBuilder
+    private var correctionDetails: some View {
+        let question = answer.question
+        if question.direction == .enToKo {
+            Picker("확인한 핵심 뜻", selection: $answer.correctedMeaningID) {
+                Text("선택하세요").tag(UUID?.none)
+                ForEach(question.word.correctionCandidateMeanings) { meaning in
+                    Text(meaning.text).tag(Optional(meaning.id))
+                }
+            }
+            .frame(maxWidth: 420)
+            if answer.isMissingCorrectedMeaning {
+                Text("정답으로 보정하려면 확인한 핵심 뜻을 선택하세요.")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+        }
+        if question.format == .typed && allowsAcceptedAlias {
+            Toggle("이 답안을 이후 허용 답안으로 추가", isOn: $answer.addsAcceptedAlias)
+        } else {
+            Text("이번 답안의 최종 판정에만 반영합니다.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var submittedAnswerText: String {
+        let question = answer.question
+        guard answer.judgement.automaticResult != .unknown || !answer.answer.isEmpty else { return "(모름)" }
+        guard question.format == .multipleChoice else { return answer.answer.isEmpty ? "(입력 없음)" : answer.answer }
+        return question.choices.first { $0.id.uuidString == answer.answer }?.label ?? "(선택 없음)"
     }
 }
 

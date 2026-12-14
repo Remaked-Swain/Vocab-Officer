@@ -828,28 +828,59 @@ private struct VocabIOSTestRunnerView: View {
     @Environment(\.dismiss) private var dismiss
     let run: VocabIOSTestRun
 
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
+    @Environment(\.scenePhase) private var scenePhase
     @State private var index = 0
     @State private var answer = ""
     @State private var judgeResult: JudgeResult?
-    @State private var chosenResult: FinalResult?
-    @State private var correctedMeaningID: UUID?
+    @State private var autoAdvance: TestAutoAdvanceCountdown?
+    @State private var pendingAnswers: [PendingSessionAnswer] = []
+    @State private var isReviewing = false
+    @State private var isConfirmingClose = false
     @State private var notice: String?
     @State private var tally = TestSessionTally()
     @State private var isCompleted = false
     @State private var completedTodayCount: Int?
-    @State private var autoAdvance: TestAutoAdvanceCountdown?
-    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverEnabled
     @FocusState private var answerFocused: Bool
 
     private var question: SessionQuestion? {
         run.questions.indices.contains(index) ? run.questions[index] : nil
     }
 
+    /// Judged answers that closing now would discard.
+    private var unsavedAnswerCount: Int {
+        pendingAnswers.count + (judgeResult == nil ? 0 : 1)
+    }
+
     var body: some View {
+        runnerContent
+            .interactiveDismissDisabled(unsavedAnswerCount > 0)
+            .confirmationDialog("테스트를 닫을까요?", isPresented: $isConfirmingClose, titleVisibility: .visible) {
+                Button("닫기", role: .destructive) { dismiss() }
+                Button("계속 풀기", role: .cancel) {}
+            } message: {
+                Text("답안 \(unsavedAnswerCount)개가 저장되지 않으며, 완료한 테스트로 집계되지 않습니다.")
+            }
+    }
+
+    @ViewBuilder
+    private var runnerContent: some View {
         if isCompleted {
             TestCompletionView(modeTitle: run.session.modeRaw, tally: tally, completedTodayCount: completedTodayCount) { dismiss() }
                 .navigationTitle("테스트")
                 .navigationBarTitleDisplayMode(.inline)
+        } else if isReviewing {
+            ScrollView {
+                TestAnswerReviewView(answers: $pendingAnswers, allowsAcceptedAlias: false, notice: notice, onFinish: finishReview)
+                    .padding(16)
+            }
+            .navigationTitle("답안 검토")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("닫기", action: requestClose)
+                }
+            }
         } else if let question {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -906,7 +937,7 @@ private struct VocabIOSTestRunnerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기") { dismiss() }
+                    Button("닫기", action: requestClose)
                 }
             }
             .onAppear { answerFocused = question.format == .typed }
@@ -914,7 +945,13 @@ private struct VocabIOSTestRunnerView: View {
                 guard let countdown = autoAdvance else { return }
                 try? await Task.sleep(for: countdown.delay)
                 guard !Task.isCancelled, autoAdvance?.id == countdown.id else { return }
-                commitAndAdvance()
+                advance()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                // Never move on while the app is not in front; the manual advance stays.
+                if phase != .active {
+                    autoAdvance = nil
+                }
             }
         } else {
             ContentUnavailableView(
@@ -950,54 +987,19 @@ private struct VocabIOSTestRunnerView: View {
 
             Divider()
 
-            if let autoAdvance {
-                TestAutoAdvanceControls(
-                    countdown: autoAdvance,
-                    isLastQuestion: index + 1 == run.questions.count,
-                    onPause: { self.autoAdvance = nil },
-                    onAdvance: commitAndAdvance
-                )
-                .id(autoAdvance.id)
-            } else {
-                correctionControls(result, question: question)
-            }
+            TestAutoAdvanceControls(
+                countdown: autoAdvance,
+                isLastQuestion: index + 1 == run.questions.count,
+                onAdvance: advance
+            )
+            .id(autoAdvance?.id)
         }
         .padding(14)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous)
-                .stroke((chosenResult ?? result.automaticResult).tint.opacity(0.35), lineWidth: 1)
+                .stroke(result.automaticResult.tint.opacity(0.35), lineWidth: 1)
         }
-    }
-
-    @ViewBuilder
-    private func correctionControls(_ result: JudgeResult, question: SessionQuestion) -> some View {
-        Picker("최종 판정", selection: Binding(get: { chosenResult ?? result.automaticResult }, set: { chosenResult = $0 })) {
-            ForEach(FinalResult.judgementOrder, id: \.self) { judgement in
-                Text(judgement.title).tag(judgement)
-            }
-        }
-        .pickerStyle(.segmented)
-
-        if (chosenResult ?? result.automaticResult) == .correct && result.automaticResult != .correct {
-            if question.direction == .enToKo {
-                Picker("확인한 핵심 뜻", selection: $correctedMeaningID) {
-                    ForEach(question.word.correctionCandidateMeanings) { meaning in
-                        Text(meaning.text).tag(Optional(meaning.id))
-                    }
-                }
-            }
-            Text("iPhone에서는 단어장 원본을 수정하지 않습니다. 이번 답안만 정답으로 기록합니다.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-
-        Button(action: commitAndAdvance) {
-            Text(index + 1 == run.questions.count ? "완료" : "확정 후 다음")
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
     }
 
     private func submitForJudgement() {
@@ -1006,23 +1008,27 @@ private struct VocabIOSTestRunnerView: View {
             notice = "선택지를 먼저 고르세요."
             return
         }
-        let result = LearningCoordinator(context: modelContext, syncMode: .cloudKitPrivate).judge(answer: answer, for: question)
-        judgeResult = result
-        chosenResult = result.automaticResult
-        correctedMeaningID = question.direction == .enToKo ? question.word.defaultCorrectionMeaningID : nil
-        startAutoAdvance(for: result.automaticResult)
+        show(LearningCoordinator(context: modelContext, syncMode: .cloudKitPrivate).judge(answer: answer, for: question))
     }
 
     private func markUnknown() {
-        guard let question else { return }
-        judgeResult = JudgeResult(automaticResult: .unknown, matchedMeaningID: nil, isTypoSuggestion: false)
-        chosenResult = .unknown
-        correctedMeaningID = question.direction == .enToKo ? question.word.defaultCorrectionMeaningID : nil
-        startAutoAdvance(for: .unknown)
+        guard judgeResult == nil else { return }
+        show(JudgeResult(automaticResult: .unknown, matchedMeaningID: nil, isTypoSuggestion: false))
     }
 
-    private func startAutoAdvance(for result: FinalResult) {
-        autoAdvance = TestAutoAdvancePolicy.countdown(for: result, isVoiceOverEnabled: isVoiceOverEnabled)
+    private func show(_ result: JudgeResult) {
+        judgeResult = result
+        notice = nil
+        answerFocused = false
+        autoAdvance = TestAutoAdvancePolicy.countdown(for: result.automaticResult, isVoiceOverEnabled: isVoiceOverEnabled)
+    }
+
+    private func requestClose() {
+        if unsavedAnswerCount > 0 {
+            isConfirmingClose = true
+        } else {
+            dismiss()
+        }
     }
 
     private func selectChoice(_ option: MultipleChoiceOption) {
@@ -1037,53 +1043,37 @@ private struct VocabIOSTestRunnerView: View {
         return question.choices.first { $0.id.uuidString == answer }?.label ?? "(선택 없음)"
     }
 
-    private func commitAndAdvance() {
+    /// Holds the judged answer in memory and moves on; nothing is saved until
+    /// the review finishes.
+    private func advance() {
         guard let judgeResult, let question else { return }
-        // Any outcome other than moving on (a missing meaning, a save error) leaves the panel paused.
         autoAdvance = nil
-        let final = chosenResult ?? judgeResult.automaticResult
-        if final == .correct,
-           judgeResult.automaticResult != .correct,
-           question.direction == .enToKo,
-           correctedMeaningID == nil {
-            notice = "정답으로 보정하려면 확인한 핵심 뜻을 선택하세요."
-            return
+        pendingAnswers.append(PendingSessionAnswer(question: question, answer: answer, judgement: judgeResult))
+        answer = ""
+        self.judgeResult = nil
+        notice = nil
+        if index + 1 == run.questions.count {
+            isReviewing = true
+        } else {
+            index += 1
+            answerFocused = run.questions[index].format == .typed
         }
+    }
 
+    private func finishReview() {
+        let coordinator = LearningCoordinator(context: modelContext, syncMode: .cloudKitPrivate)
+        let completionDate = Date.now
         do {
-            let finalMeaningID = final == .correct && question.direction == .enToKo
-                ? (judgeResult.matchedMeaningID ?? correctedMeaningID)
-                : judgeResult.matchedMeaningID
-            let coordinator = LearningCoordinator(context: modelContext, syncMode: .cloudKitPrivate)
-            try coordinator.commit(
-                answer: answer,
-                result: final,
-                automatic: judgeResult.automaticResult,
-                matchedMeaningID: finalMeaningID,
-                question: question,
-                session: run.session,
-                correction: final == judgeResult.automaticResult ? nil : "oneTimeCorrection"
-            )
-            tally.record(final, forQuestionAt: index)
-            if index + 1 == run.questions.count {
-                let completionDate = Date.now
-                try coordinator.completeSession(run.session, date: completionDate)
-                // Display only: a failed count must not block a saved completion.
-                completedTodayCount = try? coordinator.completedTestCount(onDayOf: completionDate)
-                answerFocused = false
-                isCompleted = true
-            } else {
-                index += 1
-                answer = ""
-                self.judgeResult = nil
-                chosenResult = nil
-                correctedMeaningID = nil
-                notice = nil
-                let nextQuestion = run.questions.indices.contains(index) ? run.questions[index] : nil
-                answerFocused = nextQuestion?.format == .typed
-            }
+            try coordinator.completeSession(run.session, answers: pendingAnswers, date: completionDate)
         } catch {
             notice = error.localizedDescription
+            return
         }
+        tally = TestSessionTally(answers: pendingAnswers)
+        // Display only: a failed count must not block a saved completion.
+        completedTodayCount = try? coordinator.completedTestCount(onDayOf: completionDate)
+        pendingAnswers = []
+        notice = nil
+        isCompleted = true
     }
 }
