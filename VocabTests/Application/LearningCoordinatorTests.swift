@@ -1722,6 +1722,118 @@ final class LearningCoordinatorTests: XCTestCase {
         XCTAssertEqual(try coordinator.completedTestCount(onDayOf: nextMidnight), 1)
     }
 
+    func testCompletingReviewedTestSavesEveryAnswerAtCompletionTimeOnOneSeoulDay() throws {
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        try coordinator.saveDailySet(drafts(count: 3), date: testDate)
+        let (session, questions) = try coordinator.generateSession(mode: .today, direction: .enToKo, date: testDate)
+        let correctQuestion = try XCTUnwrap(questions.first)
+        let missedQuestion = try XCTUnwrap(questions.dropFirst().first)
+        let correctMeaning = try XCTUnwrap(correctQuestion.word.activeMeanings.first)
+        let correct = PendingSessionAnswer(
+            question: correctQuestion,
+            answer: correctMeaning.text,
+            judgement: coordinator.judge(answer: correctMeaning.text, for: correctQuestion)
+        )
+        var upgraded = PendingSessionAnswer(
+            question: missedQuestion,
+            answer: "비슷한 뜻",
+            judgement: coordinator.judge(answer: "비슷한 뜻", for: missedQuestion)
+        )
+        upgraded.finalResult = .correct
+        // 00:30 in Seoul on the next day: the test started before midnight.
+        let completion = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-05-25T15:30:00Z"))
+
+        try coordinator.completeSession(session, answers: [correct, upgraded], date: completion)
+
+        let attempts = try context.fetch(FetchDescriptor<AttemptRecord>()).filter { $0.sessionID == session.id }
+        XCTAssertEqual(attempts.count, 2)
+        XCTAssertEqual(Set(attempts.map(\.answeredAt)), [completion])
+        XCTAssertEqual(Set(attempts.map(\.seoulDay)), [SeoulCalendar.day(for: completion)])
+        XCTAssertNotEqual(SeoulCalendar.day(for: completion), SeoulCalendar.day(for: testDate))
+        XCTAssertEqual(session.completedAt, completion)
+        let upgradedAttempt = try XCTUnwrap(attempts.first { $0.questionIndex == missedQuestion.index })
+        XCTAssertEqual(upgradedAttempt.automaticJudgementRaw, FinalResult.incorrect.rawValue)
+        XCTAssertEqual(upgradedAttempt.finalJudgementRaw, FinalResult.correct.rawValue)
+        XCTAssertEqual(upgradedAttempt.correctionRaw, "oneTimeCorrection")
+        XCTAssertEqual(upgradedAttempt.matchedMeaningID, missedQuestion.word.defaultCorrectionMeaningID)
+        let correctAttempt = try XCTUnwrap(attempts.first { $0.questionIndex == correctQuestion.index })
+        XCTAssertNil(correctAttempt.correctionRaw)
+        XCTAssertEqual(correctAttempt.matchedMeaningID, correctMeaning.id)
+        XCTAssertEqual(missedQuestion.word.reviewState?.failureCheck, 0)
+    }
+
+    func testCompletingReviewWithUnconfirmedUpgradeSavesNothing() throws {
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        try coordinator.saveDailySet(drafts(count: 2), date: testDate)
+        let (session, questions) = try coordinator.generateSession(mode: .today, direction: .enToKo, date: testDate)
+        let question = try XCTUnwrap(questions.first)
+        var upgraded = PendingSessionAnswer(question: question, answer: "틀림", judgement: coordinator.judge(answer: "틀림", for: question))
+        upgraded.finalResult = .correct
+        upgraded.correctedMeaningID = nil
+
+        XCTAssertThrowsError(try coordinator.completeSession(session, answers: [upgraded], date: testDate)) { error in
+            guard case LearningError.correctedMeaningRequired = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        XCTAssertTrue(try context.fetch(FetchDescriptor<AttemptRecord>()).filter { $0.sessionID == session.id }.isEmpty)
+        XCTAssertNil(session.completedAt)
+    }
+
+    func testFailedReviewSaveLeavesNothingPendingAndRetryRecordsEditedAnswer() throws {
+        struct InjectedSaveFailure: Error {}
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        try coordinator.saveDailySet(drafts(count: 2), date: testDate)
+        let (session, questions) = try coordinator.generateSession(mode: .today, direction: .enToKo, date: testDate)
+        let question = try XCTUnwrap(questions.first)
+        var answer = PendingSessionAnswer(question: question, answer: "허용할 답", judgement: coordinator.judge(answer: "허용할 답", for: question))
+        answer.addsAcceptedAlias = true
+        let meaning = try XCTUnwrap(question.word.activeMeanings.first { $0.id == answer.correctedMeaningID })
+        let aliasesBefore = meaning.aliases
+
+        coordinator.saveContext = { _ in throw InjectedSaveFailure() }
+        answer.finalResult = .correct
+        XCTAssertThrowsError(try coordinator.completeSession(session, answers: [answer], date: testDate))
+
+        XCTAssertFalse(context.hasChanges)
+        XCTAssertTrue(try context.fetch(FetchDescriptor<AttemptRecord>()).filter { $0.sessionID == session.id }.isEmpty)
+        XCTAssertNil(session.completedAt)
+        XCTAssertEqual(meaning.aliases, aliasesBefore)
+
+        // The user reverts the upgrade in the review, then retries.
+        coordinator.saveContext = { try $0.save() }
+        answer.finalResult = .incorrect
+        try coordinator.completeSession(session, answers: [answer], date: testDate)
+
+        let attempts = try context.fetch(FetchDescriptor<AttemptRecord>()).filter { $0.sessionID == session.id }
+        XCTAssertEqual(attempts.map(\.finalJudgementRaw), [FinalResult.incorrect.rawValue])
+        XCTAssertEqual(meaning.aliases, aliasesBefore)
+        XCTAssertEqual(session.completedAt, testDate)
+    }
+
+    func testRetriedReviewCompletionNeverDuplicatesAttemptsOrApprovedAnswers() throws {
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        try coordinator.saveDailySet(drafts(count: 2), date: testDate)
+        let (session, questions) = try coordinator.generateSession(mode: .today, direction: .enToKo, date: testDate)
+        let question = try XCTUnwrap(questions.first)
+        var upgraded = PendingSessionAnswer(question: question, answer: "허용할 답", judgement: coordinator.judge(answer: "허용할 답", for: question))
+        upgraded.finalResult = .correct
+        upgraded.addsAcceptedAlias = true
+        let meaning = try XCTUnwrap(question.word.activeMeanings.first { $0.id == upgraded.correctedMeaningID })
+
+        try coordinator.completeSession(session, answers: [upgraded], date: testDate)
+        try coordinator.completeSession(session, answers: [upgraded], date: testDate.addingTimeInterval(5))
+
+        let attempts = try context.fetch(FetchDescriptor<AttemptRecord>()).filter { $0.sessionID == session.id }
+        XCTAssertEqual(attempts.count, 1)
+        XCTAssertEqual(attempts.first?.correctionRaw, "acceptedAlias")
+        XCTAssertEqual(meaning.aliases.filter { $0 == "허용할 답" }.count, 1)
+    }
+
     private var testDate: Date {
         ISO8601DateFormatter().date(from: "2026-05-25T01:00:00Z")!
     }

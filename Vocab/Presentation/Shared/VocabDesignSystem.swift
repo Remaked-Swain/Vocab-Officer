@@ -21,7 +21,7 @@ extension WordRecord {
 }
 
 extension FinalResult {
-    /// The order in which the final judgement control and its Tab shortcut cycle.
+    /// The order of the final judgement control in the answer review.
     static let judgementOrder: [FinalResult] = [.correct, .incorrect, .unknown]
 
     var title: String {

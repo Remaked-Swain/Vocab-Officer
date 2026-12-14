@@ -157,6 +157,53 @@ struct JudgeResult {
     let isTypoSuggestion: Bool
 }
 
+/// An answer judged during a test and held in memory until the test completes.
+/// Nothing is persisted per question, so an unfinished test leaves no attempt;
+/// the end-of-test review edits `finalResult` and its correction details.
+struct PendingSessionAnswer: Identifiable {
+    let question: SessionQuestion
+    let answer: String
+    let judgement: JudgeResult
+    var finalResult: FinalResult
+    var correctedMeaningID: UUID?
+    var addsAcceptedAlias = false
+
+    var id: Int { question.index }
+
+    init(question: SessionQuestion, answer: String, judgement: JudgeResult) {
+        self.question = question
+        self.answer = answer
+        self.judgement = judgement
+        finalResult = judgement.automaticResult
+        correctedMeaningID = question.direction == .enToKo ? question.word.defaultCorrectionMeaningID : nil
+    }
+
+    var isCorrected: Bool { finalResult != judgement.automaticResult }
+
+    /// Upgraded to correct by the user rather than by automatic grading.
+    var isCorrectedToCorrect: Bool { finalResult == .correct && judgement.automaticResult != .correct }
+
+    /// An English→Korean upgrade must name the core meaning the user confirmed.
+    var isMissingCorrectedMeaning: Bool {
+        isCorrectedToCorrect && question.direction == .enToKo && correctedMeaningID == nil
+    }
+
+    /// Only a typed answer upgraded to correct can become an approved answer.
+    var appliesAcceptedAlias: Bool {
+        addsAcceptedAlias && isCorrectedToCorrect && question.format == .typed
+    }
+
+    var committedMeaningID: UUID? {
+        guard finalResult == .correct, question.direction == .enToKo else { return judgement.matchedMeaningID }
+        return judgement.matchedMeaningID ?? correctedMeaningID
+    }
+
+    var correctionTag: String? {
+        guard isCorrected else { return nil }
+        return appliesAcceptedAlias ? "acceptedAlias" : "oneTimeCorrection"
+    }
+}
+
 extension MeaningRecord {
     var isIndividuallyTrackable: Bool {
         MeaningTextSplitter.split(text).count == 1
@@ -256,9 +303,13 @@ final class LearningCoordinator {
         self.learningFactAuthority = mutationAuthority
     }
 
+    /// Persists the context. Replaceable only so tests can inject a failed save
+    /// and prove that no partial change is left pending.
+    var saveContext: (ModelContext) throws -> Void = { try $0.save() }
+
     private func saveAndNotifyChange() throws {
         // Observers learn of the save from `ModelContext.didSave`.
-        try context.save()
+        try saveContext(context)
     }
 
     @discardableResult
@@ -687,10 +738,69 @@ final class LearningCoordinator {
 
     func commit(answer: String, result: FinalResult, automatic: FinalResult, matchedMeaningID: UUID?, question: SessionQuestion, session: TestSessionRecord, correction: String? = nil, date: Date = .now) throws {
         try requireLearningFactWriting()
-        let existingAttempt = try context.fetch(FetchDescriptor<AttemptRecord>()).contains {
-            $0.deletedAt == nil && $0.sessionID == session.id && $0.questionIndex == question.index
+        guard try !answeredQuestionIndices(in: session).contains(question.index) else { return }
+        insertAttempt(answer: answer, result: result, automatic: automatic, matchedMeaningID: matchedMeaningID, question: question, session: session, correction: correction, date: date)
+        try saveAndNotifyChange()
+        if question.word.learningStatus == .mastered {
+            NotificationCenter.default.post(name: .vocabMasteryCleanupRequested, object: nil)
         }
-        guard !existingAttempt else { return }
+    }
+
+    /// Records a finished test as one unit. Every reviewed answer and the
+    /// completion share `date` (the moment the test ends), so a test that
+    /// crosses midnight counts on a single Seoul day, and one save exports the
+    /// whole test. Questions already recorded for the session are skipped, so
+    /// retrying after a failed save never duplicates an attempt or an alias.
+    func completeSession(_ session: TestSessionRecord, answers: [PendingSessionAnswer] = [], date: Date = .now) throws {
+        try requireLearningFactWriting()
+        guard !answers.contains(where: \.isMissingCorrectedMeaning) else {
+            throw LearningError.correctedMeaningRequired
+        }
+        if answers.contains(where: \.appliesAcceptedAlias) {
+            try requireVocabularyAuthoring()
+        }
+        var reachedMastery = false
+        do {
+            let recordedIndices = try answeredQuestionIndices(in: session)
+            for pending in answers where !recordedIndices.contains(pending.question.index) {
+                if pending.appliesAcceptedAlias {
+                    addAcceptedAlias(for: pending)
+                }
+                insertAttempt(
+                    answer: pending.answer,
+                    result: pending.finalResult,
+                    automatic: pending.judgement.automaticResult,
+                    matchedMeaningID: pending.committedMeaningID,
+                    question: pending.question,
+                    session: session,
+                    correction: pending.correctionTag,
+                    date: date
+                )
+                reachedMastery = reachedMastery || pending.question.word.learningStatus == .mastered
+            }
+            session.completedAt = date
+            session.updatedAt = date
+            try saveAndNotifyChange()
+        } catch {
+            // Leave nothing pending: a retry must re-insert the user's edited
+            // answers, and a discarded test must not be saved by a later save.
+            context.rollback()
+            throw error
+        }
+        if reachedMastery {
+            NotificationCenter.default.post(name: .vocabMasteryCleanupRequested, object: nil)
+        }
+    }
+
+    private func answeredQuestionIndices(in session: TestSessionRecord) throws -> Set<Int> {
+        let sessionID = session.id
+        let attempts = try context.fetch(FetchDescriptor<AttemptRecord>(predicate: #Predicate {
+            $0.sessionID == sessionID && $0.deletedAt == nil
+        }))
+        return Set(attempts.map(\.questionIndex))
+    }
+
+    private func insertAttempt(answer: String, result: FinalResult, automatic: FinalResult, matchedMeaningID: UUID?, question: SessionQuestion, session: TestSessionRecord, correction: String?, date: Date) {
         let attempt = AttemptRecord(directionRaw: question.direction.rawValue, modeRaw: session.modeRaw, sessionID: session.id, questionIndex: question.index, seoulDay: SeoulCalendar.day(for: date), prompt: question.prompt, submittedAnswer: storedAnswer(answer, for: question), automaticJudgementRaw: automatic.rawValue, finalJudgementRaw: result.rawValue, matchedMeaningID: matchedMeaningID, answeredAt: date, questionFormatRaw: question.format.rawValue)
         attempt.correctionRaw = correction
         attempt.word = question.word
@@ -698,17 +808,17 @@ final class LearningCoordinator {
         context.insert(attempt)
         recomputeReviewState(for: question.word)
         compactAttempts(for: question.word, now: date)
-        try saveAndNotifyChange()
-        if question.word.learningStatus == .mastered {
-            NotificationCenter.default.post(name: .vocabMasteryCleanupRequested, object: nil)
-        }
     }
 
-    func completeSession(_ session: TestSessionRecord, date: Date = .now) throws {
-        try requireLearningFactWriting()
-        session.completedAt = date
-        session.updatedAt = date
-        try saveAndNotifyChange()
+    private func addAcceptedAlias(for pending: PendingSessionAnswer) {
+        let question = pending.question
+        switch question.direction {
+        case .enToKo:
+            guard let meaning = question.word.activeMeanings.first(where: { $0.id == pending.correctedMeaningID }) else { return }
+            meaning.aliases.append(pending.answer)
+        case .koToEn:
+            question.word.englishAliases.append(pending.answer)
+        }
     }
 
     /// Tests of any mode, direction or format finished on the Seoul day of `date`.
@@ -1769,6 +1879,7 @@ enum LearningError: LocalizedError {
     case noSessionCandidates
     case vocabularyAuthoringRequiresMac
     case mutationsBlockedForIntegrity
+    case correctedMeaningRequired
 
     var errorDescription: String? {
         switch self {
@@ -1783,6 +1894,7 @@ enum LearningError: LocalizedError {
         case .noSessionCandidates: "선택한 범위에 출제 가능한 단어가 없습니다."
         case .vocabularyAuthoringRequiresMac: "단어장의 추가, 수정, 삭제는 Mac Vocab에서만 할 수 있습니다."
         case .mutationsBlockedForIntegrity: "동기화 데이터 무결성 확인이 필요하여 변경 작업을 중단했습니다. 조회는 계속할 수 있습니다."
+        case .correctedMeaningRequired: "정답으로 보정한 문항마다 확인한 핵심 뜻을 선택하세요."
         }
     }
 }
