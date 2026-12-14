@@ -156,11 +156,8 @@ struct TestRunnerView: View {
             TestCompletionView(modeTitle: run.session.modeRaw, tally: tally, completedTodayCount: completedTodayCount, onClose: closeRunner)
                 .frame(minWidth: 760, minHeight: 640)
         } else if isReviewing {
-            ScrollView {
-                TestAnswerReviewView(answers: $pendingAnswers, allowsAcceptedAlias: true, notice: notice, onFinish: finishReview)
-            }
-            .padding(30)
-            .frame(minWidth: 760, minHeight: 640)
+            TestAnswerReviewView(answers: $pendingAnswers, allowsAcceptedAlias: true, notice: notice, showsTitle: true, contentPadding: 30, onFinish: finishReview)
+                .frame(minWidth: 760, minHeight: 640)
         } else if let question {
             content(question)
         } else {
@@ -171,7 +168,7 @@ struct TestRunnerView: View {
 
     private func content(_ question: SessionQuestion) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 16) {
                 TestProgressHeader(
                     modeTitle: run.session.modeRaw,
                     index: index,
@@ -193,34 +190,19 @@ struct TestRunnerView: View {
                         .disabled(judgeResult != nil)
                 }
 
-                if let judgeResult {
-                    resultPanel(judgeResult, question: question)
-                } else {
-                    HStack(spacing: 12) {
-                        if question.format == .typed {
-                            Button("제출", action: submitForJudgement)
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.large)
-                                .keyboardShortcut(.defaultAction)
-                        }
-                        Button("모름") {
-                            show(JudgeResult(automaticResult: .unknown, matchedMeaningID: nil, isTypoSuggestion: false))
-                        }
-                        .controlSize(.large)
-                        Spacer()
-                        Text(question.format == .multipleChoice ? "1–4 선택 · Return 확정" : "Return 제출")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
                 if let notice {
                     Label(notice, systemImage: "info.circle")
                         .foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
+            .padding(30)
         }
-        .padding(30)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            TestActionBar(horizontalPadding: 30) {
+                actionBarContent(question)
+            }
+        }
         .frame(minWidth: 760, minHeight: 640)
         .defaultFocus($isAnswerFocused, true)
         #if os(macOS)
@@ -278,26 +260,21 @@ struct TestRunnerView: View {
     }
 
     @ViewBuilder
-    private func resultPanel(_ result: JudgeResult, question: SessionQuestion) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            JudgementBanner(result: result)
-            AnswerComparisonView(question: question, submittedAnswer: displayedAnswer(for: question))
-            Divider()
+    private func actionBarContent(_ question: SessionQuestion) -> some View {
+        if let judgeResult {
+            TestFeedbackSummary(result: judgeResult, question: question, submittedAnswer: answer)
             TestAutoAdvanceControls(
                 countdown: autoAdvance,
                 isLastQuestion: index + 1 == run.questions.count,
                 onAdvance: advance
             )
             .id(autoAdvance?.id)
-            Text("Return 다음 · 판정은 테스트 끝의 답안 검토에서 바로잡습니다")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .padding(16)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous)
-                .stroke(result.automaticResult.tint.opacity(0.35), lineWidth: 1)
+        } else {
+            TestAnswerActions(
+                showsSubmit: question.format == .typed,
+                onUnknown: { show(JudgeResult(automaticResult: .unknown, matchedMeaningID: nil, isTypoSuggestion: false)) },
+                onSubmit: submitForJudgement
+            )
         }
     }
 
@@ -331,11 +308,6 @@ struct TestRunnerView: View {
         answer = option.id.uuidString
         notice = nil
         submitForJudgement()
-    }
-
-    private func displayedAnswer(for question: SessionQuestion) -> String {
-        guard question.format == .multipleChoice else { return answer.isEmpty ? "(입력 없음)" : answer }
-        return question.choices.first { $0.id.uuidString == answer }?.label ?? "(선택 없음)"
     }
 
     private func handleReturnKey() -> Bool {

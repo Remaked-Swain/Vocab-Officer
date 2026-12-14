@@ -127,39 +127,53 @@ struct TestAnswerReviewView: View {
     /// Approved answers change the vocabulary, which only the Mac may author.
     let allowsAcceptedAlias: Bool
     let notice: String?
+    /// macOS has no navigation title here, so the heading scrolls with the list
+    /// (never a header in a VStack above the scroll container).
+    var showsTitle = false
+    /// The page inset, shared by the list and the pinned finish bar.
+    var contentPadding: CGFloat = 16
     let onFinish: () -> Void
 
     var body: some View {
         let missIndices = answers.indices.filter { answers[$0].judgement.automaticResult != .correct }
         let correctIndices = answers.indices.filter { answers[$0].judgement.automaticResult == .correct }
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("답안 검토")
-                    .font(.title2.weight(.bold))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if showsTitle {
+                    Text("답안 검토")
+                        .font(.title2.weight(.bold))
+                }
                 Text("판정을 바로잡은 뒤 검토 완료를 누르면 이번 테스트가 한 번에 저장됩니다.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                if !missIndices.isEmpty {
+                    section("오답·모름 \(missIndices.count)", indices: missIndices)
+                }
+                if !correctIndices.isEmpty {
+                    section("정답 \(correctIndices.count)", indices: correctIndices)
+                }
             }
-            if !missIndices.isEmpty {
-                section("오답·모름 \(missIndices.count)", indices: missIndices)
-            }
-            if !correctIndices.isEmpty {
-                section("정답 \(correctIndices.count)", indices: correctIndices)
-            }
-            if let notice {
-                Label(notice, systemImage: "exclamationmark.circle")
-                    .foregroundStyle(.red)
-            }
-            HStack {
-                Text("보정 \(answers.filter(\.isCorrected).count)건")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                // No Return shortcut: the Return that opened the review must
-                // never also finish it unseen.
-                Button("검토 완료", action: onFinish)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(contentPadding)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            TestActionBar(horizontalPadding: contentPadding) {
+                if let notice {
+                    Label(notice, systemImage: "exclamationmark.circle")
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                }
+                HStack {
+                    Text("보정 \(answers.filter(\.isCorrected).count)건")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    // No Return shortcut: the Return that opened the review must
+                    // never also finish it unseen.
+                    Button("검토 완료", action: onFinish)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                }
             }
         }
     }
@@ -307,7 +321,7 @@ struct TestPromptCard: View {
     let question: SessionQuestion
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
             HStack(spacing: 6) {
                 StatusBadge(title: question.direction.shortTitle, systemImage: "arrow.left.arrow.right", tint: .secondary)
                 StatusBadge(title: question.format.title, tint: .secondary)
@@ -318,9 +332,9 @@ struct TestPromptCard: View {
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.6)
                 .textSelection(.enabled)
-                .frame(maxWidth: .infinity, minHeight: 88)
+                .frame(maxWidth: .infinity, minHeight: 56)
         }
-        .padding(16)
+        .padding(12)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: VocabMetrics.cardCornerRadius, style: .continuous))
     }
 }
@@ -348,8 +362,9 @@ struct ChoiceOptionButton: View {
                         .foregroundStyle(appearance == .revealedCorrect ? Color.green : Color.red)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             .background(appearance.background, in: RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous)
@@ -363,30 +378,114 @@ struct ChoiceOptionButton: View {
     }
 }
 
-/// The automatic judgement headline at the top of the acknowledgement panel.
-struct JudgementBanner: View {
+/// Bottom bar pinned in the runner's safe-area inset (never a second scroll
+/// container), so answer actions, the judgement and the advance control stay
+/// visible however tall the question is. Before judgement it holds 모름/제출;
+/// afterwards the feedback and countdown replace them in the same place.
+struct TestActionBar<Content: View>: View {
+    /// Matches the page's content inset so the bar lines up with the question.
+    var horizontalPadding: CGFloat = 16
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            content
+        }
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
+        .overlay(alignment: .top) {
+            Divider()
+        }
+    }
+}
+
+/// 모름 and, for typed questions, 제출 — the same order and width on both platforms.
+struct TestAnswerActions: View {
+    let showsSubmit: Bool
+    let onUnknown: () -> Void
+    let onSubmit: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: onUnknown) {
+                Text("모름").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            if showsSubmit {
+                Button(action: onSubmit) {
+                    Text("제출").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .controlSize(.large)
+    }
+}
+
+/// Compact judgement shown in the action bar: the result, the answer the
+/// question asked for (headword for Korean→English, every registered meaning
+/// for both directions) and the submitted text when it was not accepted.
+struct TestFeedbackSummary: View {
     let result: JudgeResult
+    let question: SessionQuestion
+    /// Typed text, or nil when there is nothing worth repeating (multiple
+    /// choice already marks the options, an empty answer, a correct one).
+    let rejectedAnswer: String?
+
+    init(result: JudgeResult, question: SessionQuestion, submittedAnswer: String) {
+        self.result = result
+        self.question = question
+        let isWorthRepeating = question.format == .typed
+            && result.automaticResult != .correct
+            && !submittedAnswer.isEmpty
+        rejectedAnswer = isWorthRepeating ? submittedAnswer : nil
+    }
 
     var body: some View {
         let automatic = result.automaticResult
-        HStack(spacing: 10) {
-            Image(systemName: automatic.systemImage)
-                .font(.title2)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("자동 판정: \(automatic.title)")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Label(automatic.title, systemImage: automatic.systemImage)
                     .font(.headline)
+                    .foregroundStyle(automatic.tint)
                 if result.isTypoSuggestion {
-                    Text("근접 오타일 수 있습니다. 자동 정답 처리하지 않으니 필요하면 직접 보정하세요.")
-                        .font(.callout)
-                } else if automatic == .incorrect {
-                    Text("원문과 등록 의미를 확인한 뒤 확정하거나 정답으로 보정하세요.")
-                        .font(.callout)
+                    Text("근접 오타일 수 있어요")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if automatic != .correct {
+                    Text("답안 검토에서 바로잡기")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
-            Spacer(minLength: 0)
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
+                if question.direction == .koToEn {
+                    row("원문", question.word.term, emphasized: true)
+                }
+                row("뜻", question.word.meaningsDisplayText, emphasized: question.direction == .enToKo)
+                if let rejectedAnswer {
+                    row("입력", rejectedAnswer, emphasized: false)
+                }
+            }
         }
-        .foregroundStyle(automatic.tint)
         .accessibilityElement(children: .combine)
+    }
+
+    private func row(_ title: String, _ value: String, emphasized: Bool) -> some View {
+        GridRow {
+            Text(title)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(emphasized ? .callout.weight(.semibold) : .callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

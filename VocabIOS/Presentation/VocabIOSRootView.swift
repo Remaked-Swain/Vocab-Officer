@@ -870,10 +870,7 @@ private struct VocabIOSTestRunnerView: View {
                 .navigationTitle("테스트")
                 .navigationBarTitleDisplayMode(.inline)
         } else if isReviewing {
-            ScrollView {
-                TestAnswerReviewView(answers: $pendingAnswers, allowsAcceptedAlias: false, notice: notice, onFinish: finishReview)
-                    .padding(16)
-            }
+            TestAnswerReviewView(answers: $pendingAnswers, allowsAcceptedAlias: false, notice: notice, onFinish: finishReview)
             .navigationTitle("답안 검토")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -906,24 +903,6 @@ private struct VocabIOSTestRunnerView: View {
                             .disabled(judgeResult != nil)
                     }
 
-                    if let judgeResult {
-                        resultPanel(judgeResult, question: question)
-                    } else {
-                        HStack(spacing: 12) {
-                            if question.format == .typed {
-                                Button(action: submitForJudgement) {
-                                    Text("제출").frame(maxWidth: .infinity)
-                                }
-                                .buttonStyle(.borderedProminent)
-                            }
-                            Button(action: markUnknown) {
-                                Text("모름").frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                        .controlSize(.large)
-                    }
-
                     if let notice {
                         Label(notice, systemImage: "info.circle")
                             .font(.footnote)
@@ -933,6 +912,11 @@ private struct VocabIOSTestRunnerView: View {
                 .padding(16)
             }
             .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                TestActionBar {
+                    actionBarContent(question)
+                }
+            }
             .navigationTitle("테스트")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -979,26 +963,21 @@ private struct VocabIOSTestRunnerView: View {
     }
 
     @ViewBuilder
-    private func resultPanel(_ result: JudgeResult, question: SessionQuestion) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            JudgementBanner(result: result)
-
-            AnswerComparisonView(question: question, submittedAnswer: displayedAnswer(for: question))
-
-            Divider()
-
+    private func actionBarContent(_ question: SessionQuestion) -> some View {
+        if let judgeResult {
+            TestFeedbackSummary(result: judgeResult, question: question, submittedAnswer: answer)
             TestAutoAdvanceControls(
                 countdown: autoAdvance,
                 isLastQuestion: index + 1 == run.questions.count,
                 onAdvance: advance
             )
             .id(autoAdvance?.id)
-        }
-        .padding(14)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous)
-                .stroke(result.automaticResult.tint.opacity(0.35), lineWidth: 1)
+        } else {
+            TestAnswerActions(
+                showsSubmit: question.format == .typed,
+                onUnknown: markUnknown,
+                onSubmit: submitForJudgement
+            )
         }
     }
 
@@ -1036,11 +1015,6 @@ private struct VocabIOSTestRunnerView: View {
         answer = option.id.uuidString
         notice = nil
         submitForJudgement()
-    }
-
-    private func displayedAnswer(for question: SessionQuestion) -> String {
-        guard question.format == .multipleChoice else { return answer.isEmpty ? "(입력 없음)" : answer }
-        return question.choices.first { $0.id.uuidString == answer }?.label ?? "(선택 없음)"
     }
 
     /// Holds the judged answer in memory and moves on; nothing is saved until

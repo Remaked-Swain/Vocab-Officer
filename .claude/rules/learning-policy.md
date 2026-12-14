@@ -61,13 +61,16 @@ paths:
   nonblank core meanings (else any nonblank active meaning) in UUID order,
   indexed by a stable hash of session and word IDs, so sessions rotate
   across every meaning without persisted state or attempt scans.
-- During a test the feedback panel shows headword, all meanings and the
-  submitted answer (also for `unknown`, an immediate failure), then moves on
-  after `TestAutoAdvancePolicy`'s fixed delay (correct 0.8 s,
-  incorrect/unknown 4 s) or at once on Return/다음. It has no correction
-  controls. The countdown stops (manual 다음 only) under VoiceOver or while
-  the window/scene is inactive; Reduce Motion or Low Power Mode shows static
-  text instead of the animated bar. (User decisions, #51.)
+- On both platforms the runner pins `TestActionBar` in the bottom safe-area
+  inset, so it never scrolls out of view: 모름/제출 before judgement, then in
+  the same place the feedback (result, headword for Korean→English, all
+  meanings, a rejected typed answer; `unknown` is an immediate failure) with
+  the countdown and 다음. It moves on after `TestAutoAdvancePolicy`'s fixed
+  delay (correct 0.8 s, incorrect/unknown 4 s) or at once on Return/다음,
+  and has no correction controls. The countdown stops (manual 다음 only)
+  under VoiceOver or while the window/scene is inactive; Reduce Motion or
+  Low Power Mode shows static text instead of the animated bar. The answer
+  review pins its 검토 완료 bar the same way. (User decisions, #51.)
 - A test is one unit: answers stay in memory (`PendingSessionAnswer`) until
   the end-of-test review, where every answer (misses first) can be
   corrected, then `completeSession(_:answers:date:)` saves all attempts and
