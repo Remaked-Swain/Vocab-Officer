@@ -366,7 +366,7 @@ final class LearningCoordinatorTests: XCTestCase {
         )
     }
 
-    func testDuplicateRegistrationPreservesFirstDateAndReactivatesMasteredOnlyForNewMeaning() throws {
+    func testDuplicateRegistrationPreservesFirstDateRevisionAndStatusEvenForNewMeaning() throws {
         let context = try makeContext()
         let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
         let original = try coordinator.registerWords([
@@ -374,6 +374,7 @@ final class LearningCoordinatorTests: XCTestCase {
         ], date: testDate)[0]
         original.statusRaw = "mastered"
         try context.save()
+        let revisionBoundary = original.updatedAt
         let laterDate = testDate.addingTimeInterval(86_400 * 10)
 
         _ = try coordinator.registerWords([
@@ -382,13 +383,15 @@ final class LearningCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(original.statusRaw, "mastered")
         XCTAssertEqual(original.createdAt, testDate)
+        XCTAssertEqual(original.updatedAt, revisionBoundary)
 
         _ = try coordinator.registerWords([
             WordDraft(term: "formula", meanings: "공식, 방식")
         ], date: laterDate)
 
-        XCTAssertEqual(original.statusRaw, "active")
+        XCTAssertEqual(original.statusRaw, "mastered")
         XCTAssertEqual(original.createdAt, testDate)
+        XCTAssertEqual(original.updatedAt, revisionBoundary)
         XCTAssertEqual(Set(original.activeMeanings.map(\.text)), ["공식", "방식"])
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<WordRecord>()), 1)
     }
@@ -411,81 +414,65 @@ final class LearningCoordinatorTests: XCTestCase {
         XCTAssertTrue(try context.fetch(FetchDescriptor<DailySetRecord>()).isEmpty)
     }
 
-    func testMeaningExpansionRemainsActiveAfterAttemptReplay() throws {
+    func testMeaningUnionMergeKeepsConsolidationEvidenceAfterAttemptReplay() throws {
         let context = try makeContext()
         let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
         let word = try coordinator.registerWords([
             WordDraft(term: "durable", meanings: "지속적인")
         ], date: testDate)[0]
-        let meaningID = try XCTUnwrap(word.activeMeanings.first?.id)
-        for dayOffset in 1...2 {
+        let originalMeaningID = try XCTUnwrap(word.activeMeanings.first?.id)
+        let answerDays = (1...2).map { dayOffset in
             let answeredAt = testDate.addingTimeInterval(86_400 * Double(dayOffset))
-            let attempt = AttemptRecord(
-                directionRaw: PracticeDirection.enToKo.rawValue,
-                modeRaw: SessionMode.mixed.rawValue,
-                sessionID: UUID(),
-                questionIndex: 0,
-                seoulDay: SeoulCalendar.day(for: answeredAt),
-                prompt: word.term,
-                submittedAnswer: "지속적인",
-                automaticJudgementRaw: FinalResult.correct.rawValue,
-                finalJudgementRaw: FinalResult.correct.rawValue,
-                matchedMeaningID: meaningID,
-                answeredAt: answeredAt
-            )
-            attempt.word = word
-            word.appendAttempt(attempt)
-            context.insert(attempt)
+            appendCorrectEnToKoAttempt(to: word, answer: "지속적인", meaningID: originalMeaningID, at: answeredAt, context: context)
+            return SeoulCalendar.day(for: answeredAt)
         }
         XCTAssertTrue(coordinator.recomputeReviewState(for: word).isEmpty)
         XCTAssertEqual(word.statusRaw, VocabularyLearningStatus.consolidating.rawValue)
+        let revisionBoundary = word.updatedAt
 
-        let revisionDate = testDate.addingTimeInterval(86_400 * 3)
-        try coordinator.registerWords([
+        let mergeDate = testDate.addingTimeInterval(86_400 * 3)
+        let summary = try coordinator.registerWordsWithSummary([
             WordDraft(term: "durable", meanings: "지속적인, 내구성 있는")
-        ], date: revisionDate)
+        ], date: mergeDate)
         XCTAssertTrue(coordinator.recomputeReviewState(for: word).isEmpty)
 
-        XCTAssertEqual(word.statusRaw, "active")
-        XCTAssertTrue(word.activeMeanings.allSatisfy(\.successDays.isEmpty))
-        XCTAssertTrue(word.reviewState?.koToEnSuccessDays.isEmpty == true)
+        XCTAssertEqual(summary.meaningsAddedToExistingHeadwords, 1)
+        XCTAssertEqual(word.updatedAt, revisionBoundary)
+        XCTAssertEqual(word.statusRaw, VocabularyLearningStatus.consolidating.rawValue)
+        let originalMeaning = try XCTUnwrap(word.activeMeanings.first { $0.id == originalMeaningID })
+        let addedMeaning = try XCTUnwrap(word.activeMeanings.first { $0.id != originalMeaningID })
+        XCTAssertEqual(originalMeaning.successDays, answerDays)
+        XCTAssertTrue(addedMeaning.successDays.isEmpty)
+
+        let addedMeaningAnsweredAt = testDate.addingTimeInterval(86_400 * 4)
+        appendCorrectEnToKoAttempt(to: word, answer: "내구성 있는", meaningID: addedMeaning.id, at: addedMeaningAnsweredAt, context: context)
+        XCTAssertTrue(coordinator.recomputeReviewState(for: word).isEmpty)
+
+        XCTAssertEqual(addedMeaning.successDays, [SeoulCalendar.day(for: addedMeaningAnsweredAt)])
+        XCTAssertEqual(originalMeaning.successDays, answerDays)
+        XCTAssertEqual(word.statusRaw, VocabularyLearningStatus.consolidating.rawValue)
     }
 
-    func testBackdatedMeaningExpansionAdvancesRevisionBoundary() throws {
+    func testSOTMeaningEditStillInvalidatesEarlierEvidence() throws {
         let context = try makeContext()
         let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
         let word = try coordinator.registerWords([
             WordDraft(term: "revision", meanings: "개정")
         ], date: testDate)[0]
         let meaningID = try XCTUnwrap(word.activeMeanings.first?.id)
-        let answeredAt = testDate.addingTimeInterval(86_400)
-        let attempt = AttemptRecord(
-            directionRaw: PracticeDirection.enToKo.rawValue,
-            modeRaw: SessionMode.mixed.rawValue,
-            sessionID: UUID(),
-            questionIndex: 0,
-            seoulDay: SeoulCalendar.day(for: answeredAt),
-            prompt: word.term,
-            submittedAnswer: "개정",
-            automaticJudgementRaw: FinalResult.correct.rawValue,
-            finalJudgementRaw: FinalResult.correct.rawValue,
-            matchedMeaningID: meaningID,
-            answeredAt: answeredAt
-        )
-        attempt.word = word
-        word.appendAttempt(attempt)
-        context.insert(attempt)
-        word.statusRaw = "mastered"
+        for dayOffset in 1...2 {
+            let answeredAt = testDate.addingTimeInterval(86_400 * Double(dayOffset))
+            appendCorrectEnToKoAttempt(to: word, answer: "개정", meaningID: meaningID, at: answeredAt, context: context)
+        }
+        XCTAssertTrue(coordinator.recomputeReviewState(for: word).isEmpty)
+        XCTAssertEqual(word.statusRaw, VocabularyLearningStatus.consolidating.rawValue)
         let previousBoundary = word.updatedAt
 
-        try coordinator.registerWords([
-            WordDraft(term: "revision", meanings: "개정, 수정판")
-        ], date: testDate.addingTimeInterval(-86_400))
+        try coordinator.updateWord(word, term: "revision", meaningsText: "수정판")
         XCTAssertTrue(coordinator.recomputeReviewState(for: word).isEmpty)
 
         XCTAssertGreaterThan(word.updatedAt, previousBoundary)
-        XCTAssertGreaterThan(word.updatedAt, answeredAt)
-        XCTAssertEqual(word.statusRaw, "active")
+        XCTAssertEqual(word.statusRaw, VocabularyLearningStatus.active.rawValue)
         XCTAssertTrue(word.activeMeanings.allSatisfy(\.successDays.isEmpty))
     }
 
@@ -1892,6 +1879,31 @@ final class LearningCoordinatorTests: XCTestCase {
 
     private var testDate: Date {
         ISO8601DateFormatter().date(from: "2026-05-25T01:00:00Z")!
+    }
+
+    private func appendCorrectEnToKoAttempt(
+        to word: WordRecord,
+        answer: String,
+        meaningID: UUID,
+        at answeredAt: Date,
+        context: ModelContext
+    ) {
+        let attempt = AttemptRecord(
+            directionRaw: PracticeDirection.enToKo.rawValue,
+            modeRaw: SessionMode.mixed.rawValue,
+            sessionID: UUID(),
+            questionIndex: 0,
+            seoulDay: SeoulCalendar.day(for: answeredAt),
+            prompt: word.term,
+            submittedAnswer: answer,
+            automaticJudgementRaw: FinalResult.correct.rawValue,
+            finalJudgementRaw: FinalResult.correct.rawValue,
+            matchedMeaningID: meaningID,
+            answeredAt: answeredAt
+        )
+        attempt.word = word
+        word.appendAttempt(attempt)
+        context.insert(attempt)
     }
 
     private func drafts(count: Int, prefix: String = "term") -> [WordDraft] {
