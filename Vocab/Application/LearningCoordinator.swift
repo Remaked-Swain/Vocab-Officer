@@ -1597,6 +1597,33 @@ final class LearningCoordinator {
         }.map(\.word)
     }
 
+    /// Consolidating words whose maintenance check is due, for intake advice.
+    func dueMaintenanceCount(asOf date: Date) throws -> Int {
+        let policy = MasteryMaintenancePolicy()
+        return try consolidatingWords()
+            .filter { maintenanceDueDate(for: $0, policy: policy, asOf: date) != nil }
+            .count
+    }
+
+    /// The scheduled check date when it has arrived; `nil` while not yet due.
+    private func maintenanceDueDate(
+        for word: WordRecord,
+        policy: MasteryMaintenancePolicy,
+        asOf date: Date
+    ) -> Date? {
+        let successDayCount = eligibleMasterySuccessDays(for: word).count
+        let lastTestedAt = word.reviewState?.lastTestedAt ?? word.updatedAt
+        guard policy.needsRevalidation(
+            lastTestedAt: lastTestedAt,
+            verifiedSuccessDayCount: successDayCount,
+            asOf: date
+        ) else { return nil }
+        return policy.nextRevalidationDate(
+            lastTestedAt: lastTestedAt,
+            verifiedSuccessDayCount: successDayCount
+        )
+    }
+
     private func orderedMasteryMaintenanceCandidates(
         _ words: [WordRecord],
         policy: MasteryMaintenancePolicy,
@@ -1606,16 +1633,7 @@ final class LearningCoordinator {
         preferUnseenToday: Bool
     ) -> [WordRecord] {
         let candidates = words.compactMap { word -> MasteryMaintenanceCandidate? in
-            let successDayCount = eligibleMasterySuccessDays(for: word).count
-            let lastTestedAt = word.reviewState?.lastTestedAt ?? word.updatedAt
-            guard policy.needsRevalidation(
-                lastTestedAt: lastTestedAt,
-                verifiedSuccessDayCount: successDayCount,
-                asOf: date
-            ), let dueAt = policy.nextRevalidationDate(
-                lastTestedAt: lastTestedAt,
-                verifiedSuccessDayCount: successDayCount
-            ) else { return nil }
+            guard let dueAt = maintenanceDueDate(for: word, policy: policy, asOf: date) else { return nil }
             return MasteryMaintenanceCandidate(
                 word: word,
                 dueAt: dueAt,

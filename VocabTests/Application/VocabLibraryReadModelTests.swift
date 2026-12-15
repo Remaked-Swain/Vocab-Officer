@@ -149,6 +149,76 @@ final class VocabLibraryReadModelTests: XCTestCase {
         XCTAssertNil(try context.activeWord(id: deleted.id))
     }
 
+    func testIntakeScheduleGathersLatestIntakeRecentVolumeAndDueMaintenance() async throws {
+        let container = try makeContainer()
+        let context = ModelContext(container)
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-15T03:00:00Z"))
+        let day: TimeInterval = 86_400
+        for term in ["alpha", "beta", "gamma"] {
+            _ = makeWord(term, createdAt: now.addingTimeInterval(-3_600), in: context)
+        }
+        _ = makeWord("older", createdAt: now.addingTimeInterval(-3 * day), in: context)
+        _ = makeWord("future", createdAt: now.addingTimeInterval(day), in: context)
+        makeWord("due", createdAt: now.addingTimeInterval(-20 * day), in: context).learningStatus = .consolidating
+        makeWord("notDue", createdAt: now.addingTimeInterval(-2 * day), in: context).learningStatus = .consolidating
+        insertSession(wordCount: 20, completedAt: now.addingTimeInterval(-30 * day), in: context)
+        insertSession(wordCount: 20, completedAt: now.addingTimeInterval(-day), in: context)
+        insertSession(wordCount: 15, completedAt: now.addingTimeInterval(-6 * day), in: context)
+        insertSession(wordCount: 20, completedAt: nil, in: context)
+        insertSession(wordCount: 20, completedAt: now, in: context).deletedAt = now
+        insertSession(wordCount: 20, completedAt: now.addingTimeInterval(3_600), in: context)
+        try context.save()
+
+        let snapshot = try await VocabLibraryReadModel.intakeSchedule(
+            targetExamDays: ["2027-03-14"],
+            now: now,
+            in: container
+        )
+
+        XCTAssertEqual(snapshot.input.today, "2026-12-15")
+        XCTAssertEqual(snapshot.input.lastIntakeDay, "2026-12-15")
+        XCTAssertEqual(snapshot.input.lastIntakeWordCount, 3)
+        XCTAssertEqual(snapshot.input.completedQuestionCount, 35)
+        XCTAssertEqual(snapshot.input.observedDayCount, 7)
+        XCTAssertEqual(snapshot.input.dueMaintenanceCount, 1)
+        XCTAssertEqual(snapshot.schedule.nextExamDay, "2027-03-14")
+        XCTAssertEqual(snapshot.schedule.finalIntakeDay, "2027-02-21")
+    }
+
+    func testIntakeScheduleWithoutHistoryHasNoRecommendation() async throws {
+        let container = try makeContainer()
+
+        let snapshot = try await VocabLibraryReadModel.intakeSchedule(targetExamDays: [], now: .now, in: container)
+
+        XCTAssertNil(snapshot.input.lastIntakeDay)
+        XCTAssertEqual(snapshot.input.observedDayCount, 0)
+        XCTAssertNil(snapshot.schedule.intervalDays)
+        XCTAssertFalse(snapshot.schedule.isIntakeClosed)
+    }
+
+    func testTargetExamDaysAddDropPastAndRemoveDuplicates() {
+        var raw = TargetExamDays.adding("2027-03-14", to: "2026-12-01,bogus", today: "2026-12-15")
+        raw = TargetExamDays.adding("2027-03-14", to: raw, today: "2026-12-15")
+        raw = TargetExamDays.adding("2027-01-20", to: raw, today: "2026-12-15")
+
+        XCTAssertEqual(raw, "2027-01-20,2027-03-14")
+        XCTAssertEqual(TargetExamDays.decode(TargetExamDays.removing("2027-01-20", from: raw)), ["2027-03-14"])
+    }
+
+    @discardableResult
+    private func insertSession(wordCount: Int, completedAt: Date?, in context: ModelContext) -> TestSessionRecord {
+        let session = TestSessionRecord(
+            directionRaw: PracticeDirection.enToKo.rawValue,
+            modeRaw: SessionMode.review.rawValue,
+            seoulDay: "2026-12-01",
+            wordIDs: (0..<wordCount).map { _ in UUID() },
+            wasReduced: false
+        )
+        session.completedAt = completedAt
+        context.insert(session)
+        return session
+    }
+
     @discardableResult
     private func makeWord(
         _ term: String,

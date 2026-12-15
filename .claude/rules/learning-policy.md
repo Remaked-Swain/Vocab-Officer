@@ -109,6 +109,18 @@ paths:
   soft-delete, emit tombstones for every identifying record type, keep only an
   unlinkable daily count. Report delay after 200 ms without blocking UI.
   Bound: `O(W + I + S + M + A)`.
+- Intake advice (`IntakeSchedulePolicy`, pure; macOS intake page only,
+  never blocks registration): interval = ⌈last intake day's words × 5 ÷
+  recent daily questions⌉ (≥ 1 day; questions = words per completed
+  session summed over up to 7 days, none stamped after now); the nearest
+  target exam day on or after today sets the final intake day at D-21.
+  Intake is advised closed only after that day; before it, a recommended
+  day past it marks the batch added by then as the last; more than 20 due
+  maintenance checks warn of a backlog. Target exam days live in this
+  Mac's defaults (`TargetExamDays`), not SwiftData/CloudKit, because only
+  the macOS intake page reads them; past days drop on the next add.
+  Inputs come from bounded fetches (`IntakeScheduleReadModel.swift`, kept
+  out of the iOS target list).
 - Learning cards group by registration day and toggle headword/meanings
   without changing progress. Review grid cards are static, adaptive
   (min 210 pt, 16 pt spacing), never truncate meanings, and carry
