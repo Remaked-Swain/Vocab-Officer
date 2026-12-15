@@ -105,6 +105,8 @@ struct TodayIntakeView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
+            IntakeSchedulePanel()
+
             FeedbackPanel(items: feedbackItems)
                 .accessibilityLabel("입력 상태 안내")
 
