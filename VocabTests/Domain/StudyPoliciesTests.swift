@@ -271,8 +271,20 @@ final class StudyPoliciesTests: XCTestCase {
         XCTAssertEqual(policy.intervalDays(verifiedSuccessDayCount: 4), 30)
         XCTAssertEqual(policy.intervalDays(verifiedSuccessDayCount: 5), 45)
         XCTAssertEqual(policy.intervalDays(verifiedSuccessDayCount: 6), 45)
-        XCTAssertEqual(policy.reviewMaximumQuestionsPerSession, 4)
+        XCTAssertEqual(policy.reviewBaseQuestionsPerSession, 4)
+        XCTAssertEqual(policy.reviewQuestionCeiling, 10)
         XCTAssertEqual(policy.mixedMaximumQuestionsPerSession, 2)
+    }
+
+    func testReviewMaintenanceReservationScalesWithBacklogWithinCeiling() {
+        let policy = MasteryMaintenancePolicy()
+
+        XCTAssertEqual(policy.reviewReservedQuestions(dueCount: 0), 0)
+        XCTAssertEqual(policy.reviewReservedQuestions(dueCount: 3), 3)
+        XCTAssertEqual(policy.reviewReservedQuestions(dueCount: 8), 4)
+        XCTAssertEqual(policy.reviewReservedQuestions(dueCount: 9), 5)
+        XCTAssertEqual(policy.reviewReservedQuestions(dueCount: 20), 10)
+        XCTAssertEqual(policy.reviewReservedQuestions(dueCount: 300), 10)
     }
 
     func testMixedSessionCompositionPrioritizesBroadRotation() {

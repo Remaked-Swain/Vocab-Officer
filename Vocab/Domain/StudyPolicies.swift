@@ -383,20 +383,39 @@ public struct MasteryPromotionPolicy: Sendable {
 }
 
 public struct MasteryMaintenancePolicy: Sendable {
-    public let reviewMaximumQuestionsPerSession: Int
+    public let reviewBaseQuestionsPerSession: Int
+    /// Keeps at least half of a 20-word Review session for active words.
+    public let reviewQuestionCeiling: Int
+    /// A due backlog is spread so it clears within this many Review sessions.
+    public let backlogClearingSessions: Int
     public let mixedMaximumQuestionsPerSession: Int
     public let studyCalendar: StudyCalendar
 
     public init(
-        reviewMaximumQuestionsPerSession: Int = 4,
+        reviewBaseQuestionsPerSession: Int = 4,
+        reviewQuestionCeiling: Int = 10,
+        backlogClearingSessions: Int = 2,
         mixedMaximumQuestionsPerSession: Int = 2,
         studyCalendar: StudyCalendar = StudyCalendar()
     ) {
-        precondition(reviewMaximumQuestionsPerSession > 0)
+        precondition(reviewBaseQuestionsPerSession > 0)
+        precondition(reviewQuestionCeiling >= reviewBaseQuestionsPerSession)
+        precondition(backlogClearingSessions > 0)
         precondition(mixedMaximumQuestionsPerSession > 0)
-        self.reviewMaximumQuestionsPerSession = reviewMaximumQuestionsPerSession
+        self.reviewBaseQuestionsPerSession = reviewBaseQuestionsPerSession
+        self.reviewQuestionCeiling = reviewQuestionCeiling
+        self.backlogClearingSessions = backlogClearingSessions
         self.mixedMaximumQuestionsPerSession = mixedMaximumQuestionsPerSession
         self.studyCalendar = studyCalendar
+    }
+
+    /// Review slots reserved ahead of active words: the base quota, raised in
+    /// proportion to the due backlog, never above the ceiling or the backlog.
+    public func reviewReservedQuestions(dueCount: Int) -> Int {
+        guard dueCount > 0 else { return 0 }
+        let backlogShare = (dueCount + backlogClearingSessions - 1) / backlogClearingSessions
+        let quota = min(reviewQuestionCeiling, max(reviewBaseQuestionsPerSession, backlogShare))
+        return min(dueCount, quota)
     }
 
     public func intervalDays(verifiedSuccessDayCount: Int) -> Int {

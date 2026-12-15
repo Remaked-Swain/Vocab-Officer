@@ -613,11 +613,15 @@ final class LearningCoordinator {
             let orderedReview = orderedReviewCandidates()
             let previousRegistrationCandidates = fairOrder(registeredWords(on: previousDay), exposure: exposure)
             let reference = referenceCandidates()
-            let masteryMaintenance = Array(
-                masteryMaintenanceCandidates.prefix(maintenancePolicy.reviewMaximumQuestionsPerSession)
+            let reservedMaintenanceCount = maintenancePolicy.reviewReservedQuestions(
+                dueCount: masteryMaintenanceCandidates.count
+            )
+            let masteryMaintenance = Array(masteryMaintenanceCandidates.prefix(reservedMaintenanceCount))
+            let maintenanceBackfill = Array(
+                masteryMaintenanceCandidates.prefix(maintenancePolicy.reviewQuestionCeiling)
             )
             let activeCapacity = 20 - masteryMaintenance.count
-            selected = Array(orderedReview.prefix(14))
+            selected = Array(orderedReview.prefix(min(14, activeCapacity)))
             appendUnique(from: promotionCandidates, to: &selected, limit: activeCapacity)
             appendUnique(
                 from: previousRegistrationCandidates,
@@ -626,6 +630,8 @@ final class LearningCoordinator {
             )
             appendUnique(from: masteryMaintenance, to: &selected, limit: 20)
             appendUnique(from: orderedReview, to: &selected, limit: 20)
+            // Leftover slots clear overdue maintenance before latest-day re-exposure.
+            appendUnique(from: maintenanceBackfill, to: &selected, limit: 20)
             appendUnique(from: reference, to: &selected, limit: 20)
         case .mixed:
             let composition = MixedSessionCompositionPolicy()

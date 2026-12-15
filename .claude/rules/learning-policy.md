@@ -40,8 +40,11 @@ paths:
   `noSessionCandidates` and persist nothing; never index an empty question
   list. Presentation owns the session and its questions as one value.
 - Today: today's registrations, else the latest registration day.
-- Review: up to 14 active-review candidates, up to 4 due consolidation
-  maintenance, then the preceding registration day as bounded re-exposure.
+- Review: up to 14 active-review candidates, reserved due consolidation
+  maintenance (4, raised to ⌈due/2⌉ for a backlog, ceiling 10 so half the
+  session stays active), then the preceding registration day as bounded
+  re-exposure; leftover slots take more due maintenance (same ceiling)
+  before the latest registration day. Mixed keeps its cap of 2.
 - Mixed: caps of 6 promotion-due, 4 active-review, 2 due maintenance;
   multi-category words count against every cap; broad rotation fills the
   rest (normally at least 8) and capped categories never backfill it. Order by
