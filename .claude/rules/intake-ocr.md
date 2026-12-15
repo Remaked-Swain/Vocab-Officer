@@ -47,7 +47,10 @@ paths:
   pronunciation; that rule never applies inside one token. Silent-letter
   transcriptions (`doubt daut`) are left for the reviewer: a looser match
   would cut phrases like `credit card`. A bracketed token with Latin letters
-  is never a meaning.
+  is never a meaning. English in parentheses that Vision reads as its own
+  token (`(stand)`, or a wrapped tail `as B)`; no IPA marks or `:`) joins
+  the meaning beside it and is never a headword, but alone it makes no
+  meaning.
 - OCR keeps evidence beside its text (`OCRRowEvidence`, one per output
   line): per-token Vision confidence, up to 3 `topCandidates` alternatives
   plus readings that lost the tile vote, the mixed pass's differing reading
@@ -60,7 +63,11 @@ paths:
   → `명시하다(명기)`, sometimes with its own `(`), and a gloss breaks exact
   answer matching, so parenthesized hanja are removed with their
   parentheses (user decision). One page-wide `zh-Hant` pass (tiles reuse
-  it) finds ideograph runs right after an opening parenthesis; a Korean
+  it) finds ideograph runs right after an opening parenthesis. That model
+  also reads Hangul as ideographs (`(문제를)` → `（是利号）`), so a run is
+  kept only when a `zh-Hant` re-read of its own crop (half a line height
+  of margin) returns it again; misread Hangul comes back different or
+  empty. Its English stays Latin and is never a run. A Korean
   group (`(` to the first `)`) holding a run's center is removed with the
   space before it, and the space after it when a `wrapSuffixes` word
   follows (`주저(躊躇) 하다` → `주저하다`). Each removal stays in evidence

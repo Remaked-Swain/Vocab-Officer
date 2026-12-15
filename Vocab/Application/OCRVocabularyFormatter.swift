@@ -200,14 +200,14 @@ enum OCRVocabularyFormatter {
         }
         let termToken = termMatch.0
 
-        let meaningLines = meaningLinesFromNearest(
-            in: rowTokens.filter {
-                OCRTokenClassifier.isMeaningToken($0.text) &&
-                $0 !== termToken &&
-                !belongsToHigherRow($0, number: number.token, higherNumber: higherNumber)
-            },
-            to: termToken
-        )
+        let meaningCandidates = rowTokens.filter {
+            (OCRTokenClassifier.isMeaningToken($0.text) || OCRTokenClassifier.isParenthesizedEnglish($0.text)) &&
+            $0 !== termToken &&
+            !belongsToHigherRow($0, number: number.token, higherNumber: higherNumber)
+        }
+        // English in parentheses only completes a Korean meaning.
+        guard meaningCandidates.contains(where: { OCRTokenClassifier.isMeaningToken($0.text) }) else { return nil }
+        let meaningLines = meaningLinesFromNearest(in: meaningCandidates, to: termToken)
         let meaningTokens = meaningLines.flatMap { $0 }
         guard !meaningTokens.isEmpty else { return nil }
 

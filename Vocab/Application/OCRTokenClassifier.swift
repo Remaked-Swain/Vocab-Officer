@@ -42,6 +42,22 @@ enum OCRTokenClassifier {
             normalizedNumberText(value) == nil
     }
 
+    /// English a meaning holds in parentheses that Vision read as a token of
+    /// its own: a whole group (`(stand)`, `(on, upon)`) or the tail of one
+    /// that wrapped (`as B)`). It belongs to the meaning beside it, never to
+    /// a headword; IPA marks or `:` make it a pronunciation instead.
+    static func isParenthesizedEnglish(_ value: String) -> Bool {
+        let text = value.trimmingCharacters(in: .whitespaces)
+        guard let first = text.first, let last = text.last,
+              text.contains(where: { $0.isASCII && $0.isLetter }),
+              text.allSatisfy({ ($0.isASCII && ($0.isLetter || " ,.~'/&-".contains($0))) || "()（）".contains($0) }) else {
+            return false
+        }
+        let opensGroup = first == "(" || first == "（"
+        let closesWrappedGroup = (last == ")" || last == "）") && !text.contains { $0 == "(" || $0 == "（" }
+        return opensGroup || closesWrappedGroup
+    }
+
     static func isEnglishTerm(_ value: String) -> Bool {
         guard value.range(of: #"^[A-Za-z][A-Za-z' -]*$"#, options: .regularExpression) != nil else { return false }
         return !value.localizedCaseInsensitiveContains("day")
@@ -50,6 +66,7 @@ enum OCRTokenClassifier {
     /// The headword in a token, with any pronunciation after it removed;
     /// nil when the token does not start with an English word.
     static func englishTerm(from value: String) -> String? {
+        guard !isParenthesizedEnglish(value) else { return nil }
         let pronunciationSeparators = ["[", "(", "|"]
         let prefix = pronunciationSeparators
             .compactMap { separator in value.range(of: separator)?.lowerBound }

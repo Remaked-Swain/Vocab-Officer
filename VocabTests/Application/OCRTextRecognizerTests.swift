@@ -177,8 +177,12 @@ final class OCRTextRecognizerTests: XCTestCase {
             .init(term: "issue", pronunciation: "", meaning: "문제(問題), 발행(發行)하다"),
             .init(term: "hesitate", pronunciation: "", meaning: "주저(躊躇)하다"),
             .init(term: "debate", pronunciation: "", meaning: "토론(討論), 논쟁(論爭)"),
-            .init(term: "handle", pronunciation: "", meaning: "(문제를) 다루다"),
-            .init(term: "consider", pronunciation: "", meaning: "고려하다")
+            .init(term: "handle", pronunciation: "", meaning: "(문제를) 다루다, 처리하다(일을)"),
+            .init(term: "adopt", pronunciation: "", meaning: "채택하다(안건을), 입양하다(아이를)"),
+            .init(term: "argue", pronunciation: "", meaning: "논쟁(공식적인), 주장하다"),
+            .init(term: "bear", pronunciation: "", meaning: "견디다(stand), 낳다(아이를)"),
+            .init(term: "affect", pronunciation: "", meaning: "영향을 미치다(on), 가장하다(pretend)"),
+            .init(term: "consider", pronunciation: "", meaning: "고려하다(consider A as B)")
         ]
 
         let lines = try recognizedLines(of: page)
@@ -188,8 +192,32 @@ final class OCRTextRecognizerTests: XCTestCase {
             "issue\t문제, 발행하다",
             "hesitate\t주저하다",
             "debate\t토론, 논쟁",
-            "handle\t(문제를) 다루다",
-            "consider\t고려하다"
+            "handle\t(문제를) 다루다, 처리하다(일을)",
+            "adopt\t채택하다(안건을), 입양하다(아이를)",
+            "argue\t논쟁(공식적인), 주장하다",
+            "bear\t견디다(stand), 낳다(아이를)",
+            "affect\t영향을 미치다(on), 가장하다(pretend)",
+            "consider\t고려하다(consider A as B)"
+        ])
+    }
+
+    /// English inside parentheses stays whole on a numbered page too.
+    func testParenthesizedEnglishStaysWholeOnANumberedPage() throws {
+        var page = OCRSyntheticPage(layout: .numbered, width: 1_700, height: 1_100, fontSize: 30)
+        page.words = [
+            .init(term: "bear", pronunciation: "", meaning: "견디다(stand), 낳다(아이를)"),
+            .init(term: "affect", pronunciation: "", meaning: "영향을 미치다(on), 가장하다(pretend)"),
+            .init(term: "consider", pronunciation: "", meaning: "고려하다(consider A as B)"),
+            .init(term: "depend", pronunciation: "", meaning: "의존하다 (on, upon)")
+        ]
+
+        let lines = try recognizedLines(of: page)
+
+        XCTAssertEqual(lines, [
+            "0001-bear-견디다(stand), 낳다(아이를)",
+            "0002-affect-영향을 미치다(on), 가장하다(pretend)",
+            "0003-consider-고려하다(consider A as B)",
+            "0004-depend-의존하다 (on, upon)"
         ])
     }
 

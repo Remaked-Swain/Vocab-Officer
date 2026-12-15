@@ -45,4 +45,15 @@ final class OCRTokenClassifierTests: XCTestCase {
         XCTAssertTrue(OCRTokenClassifier.isMeaningToken("[법률] 소송"))
         XCTAssertTrue(OCRTokenClassifier.isMeaningToken("(힘·가치) 손상시키다"))
     }
+
+    func testParenthesizedEnglishIsAMeaningPartNeverAHeadword() {
+        for text in ["(stand)", "(on, upon)", "（consider A as B）", "as B)", "(sb ~)"] {
+            XCTAssertTrue(OCRTokenClassifier.isParenthesizedEnglish(text), text)
+            XCTAssertNil(OCRTokenClassifier.englishTerm(from: text), text)
+        }
+        for text in ["(ni:d)", "(kætəgɔːri)", "pick (up)", "stand", "(일을)", "(B)1"] {
+            XCTAssertFalse(OCRTokenClassifier.isParenthesizedEnglish(text), text)
+        }
+        XCTAssertEqual(OCRTokenClassifier.englishTerm(from: "pick (up)"), "pick")
+    }
 }
