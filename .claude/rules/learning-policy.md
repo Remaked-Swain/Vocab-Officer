@@ -22,8 +22,10 @@ paths:
 ## Vocabulary
 
 - `normalizedTerm` is the SOT merge key across nondeleted words. Exact
-  duplicates are no-ops; new meanings are unioned. A new meaning on a
-  consolidating word returns it to `active`. Deleted words are excluded from
+  duplicates are no-ops; new meanings are unioned. A union merge is not an
+  SOT revision: it keeps `word.updatedAt`, the status (장기정착 included) and
+  every existing success date, and the new meaning starts with empty
+  `successDays` of its own (#57). Deleted words are excluded from
   merge lookup; re-registration creates a new UUID.
 - Registration skips drafts with neither headword nor meanings (untouched
   rows of fixed-size intake tables); a draft missing only one of them fails
@@ -92,8 +94,10 @@ paths:
 
 - Evidence: one success per Seoul date; any mode, direction or format; only
   dates after the latest wrong/unknown count. A correct answer counts when
-  answered at or after the latest SOT revision (`word.updatedAt`), but only
-  strictly after a legacy mastery boundary (the last pre-migration answer).
+  answered at or after the latest SOT revision (`word.updatedAt`: a headword
+  or meaning edit through `updateWord`, never an intake union merge), but
+  only strictly after a legacy mastery boundary (the last pre-migration
+  answer).
 - `consolidating` (`장기정착`): two eligible dates; one date makes the word
   promotion-due from the next day. Excluded from ordinary rotation;
   maintenance after 7/14/30/45 days (2/3/4/5+ dates). Wrong/unknown returns

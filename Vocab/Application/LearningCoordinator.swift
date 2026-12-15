@@ -436,9 +436,7 @@ final class LearningCoordinator {
         var savedWords: [WordRecord] = []
         savedWords.reserveCapacity(prepared.count)
         var savedWordIDs = Set<UUID>()
-        var newlyCreatedWordIDs = Set<UUID>()
         var meaningsAddedToExistingHeadwords = 0
-        let mutationRecordedAt = Date.now
 
         for value in prepared {
             let word: WordRecord
@@ -452,11 +450,14 @@ final class LearningCoordinator {
                 newWord.reviewState = ReviewStateRecord()
                 context.insert(newWord)
                 wordsByNormalizedTerm[value.normalizedTerm] = newWord
-                newlyCreatedWordIDs.insert(newWord.id)
                 word = newWord
             }
 
-            var didMutate = false
+            // A union merge only appends meanings. It leaves `word.updatedAt` (the
+            // evidence boundary) and the learning status alone: an English→Korean
+            // answer is correct when it matches any one stored meaning, so earlier
+            // answers stay valid. Each new meaning starts with its own empty
+            // `successDays` and earns evidence only from answers matching it.
             var existingMeanings = Set(word.activeMeanings.map(\.normalizedText))
             for meaningText in value.meanings {
                 let normalizedMeaning = TextNormalizer.normalizeKorean(meaningText)
@@ -465,18 +466,9 @@ final class LearningCoordinator {
                 meaning.word = word
                 word.appendMeaning(meaning)
                 context.insert(meaning)
-                didMutate = true
                 if existingNormalizedTerms.contains(value.normalizedTerm) {
                     meaningsAddedToExistingHeadwords += 1
                 }
-            }
-            if didMutate && !newlyCreatedWordIDs.contains(word.id) {
-                let monotonicBoundary = word.updatedAt.addingTimeInterval(0.001)
-                word.updatedAt = max(max(monotonicBoundary, date), mutationRecordedAt)
-                if word.learningStatus != .active {
-                    word.learningStatus = .active
-                }
-                resetMasteryEvidence(for: word)
             }
             if savedWordIDs.insert(word.id).inserted {
                 savedWords.append(word)
@@ -1206,15 +1198,6 @@ final class LearningCoordinator {
             successDays.formUnion(meaning.successDays)
         }
         return successDays
-    }
-
-    private func resetMasteryEvidence(for word: WordRecord) {
-        word.reviewState?.koToEnSuccessDays = []
-        word.reviewState?.enToKoStreak = 0
-        word.reviewState?.koToEnStreak = 0
-        for meaning in word.activeMeanings {
-            meaning.successDays = []
-        }
     }
 
     private func eligibleMasterySuccessDays(for word: WordRecord) -> Set<String> {
