@@ -102,6 +102,33 @@ final class OCRVocabularyFormatterTests: XCTestCase {
         )
     }
 
+    /// Vision can read a meaning's English parenthesis as a token of its own,
+    /// or wrap a group onto the next line; neither half is dropped.
+    func testKeepsParenthesizedEnglishReadAsItsOwnToken() throws {
+        let output = try OCRVocabularyFormatter.format([
+            token("0001", x: 0.150, y: 0.760),
+            token("bear", x: 0.200, y: 0.760),
+            token("견디다", x: 0.300, y: 0.760),
+            token("(stand)", x: 0.360, y: 0.760),
+            token("0002", x: 0.150, y: 0.700),
+            token("consider", x: 0.200, y: 0.700),
+            token("고려하다(consider A", x: 0.300, y: 0.700),
+            token("as B)", x: 0.300, y: 0.680),
+            token("0003", x: 0.150, y: 0.640),
+            token("rely", x: 0.200, y: 0.640),
+            token("(on)", x: 0.300, y: 0.640)
+        ])
+
+        XCTAssertEqual(
+            output,
+            """
+            0001-bear-견디다 (stand)
+            0002-consider-고려하다(consider A as B)
+            """,
+            "English alone is no meaning"
+        )
+    }
+
     func testRemovesMergedPronunciationAndPreservesMultiwordTerm() throws {
         let output = try OCRVocabularyFormatter.format([
             token("0001", x: 0.150, y: 0.760),

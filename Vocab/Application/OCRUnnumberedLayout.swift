@@ -20,7 +20,9 @@ enum OCRUnnumberedLayout {
 
     static func entries(from tokens: [OCRTextToken]) -> [Entry] {
         let content = layoutTokens(from: tokens)
-        let meanings = content.filter { OCRTokenClassifier.isMeaningToken($0.text) }
+        let meanings = content.filter {
+            OCRTokenClassifier.isMeaningToken($0.text) || OCRTokenClassifier.isParenthesizedEnglish($0.text)
+        }
         let terms = headwords(in: content)
         guard !terms.isEmpty, !meanings.isEmpty else { return [] }
 
@@ -43,7 +45,11 @@ enum OCRUnnumberedLayout {
                 return left.centerY > right.centerY
             }
             .compactMap { termIndex in
-                guard let assigned = meaningsByTerm[termIndex] else { return nil }
+                // English in parentheses only completes a Korean meaning.
+                guard let assigned = meaningsByTerm[termIndex],
+                      assigned.contains(where: { OCRTokenClassifier.isMeaningToken($0.text) }) else {
+                    return nil
+                }
                 let pieces = OCRMeaningPieces.pieces(
                     fromLines: LayoutToken.readingLines(assigned),
                     text: \.text,

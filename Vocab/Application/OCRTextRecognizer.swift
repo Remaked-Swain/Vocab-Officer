@@ -165,14 +165,14 @@ enum OCRTextRecognizer {
 
     /// Hanja inside parentheses, read by the Traditional Chinese model. The
     /// Korean model has no hanja and prints junk for them; this pass is what
-    /// tells that junk apart from real Hangul glosses.
+    /// tells that junk apart from real Hangul glosses. The Chinese model also
+    /// reads Hangul as ideographs (`(문제를)` → `（是利号）`), so each run is
+    /// kept only when a re-read of its own crop returns it again.
     private static func recognizeHanjaRuns(in image: CGImage) throws -> [OCRHanjaRun] {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["zh-Hant"]
-        request.usesLanguageCorrection = true
-        try VNImageRequestHandler(cgImage: image, orientation: .up).perform([request])
-        return (request.results ?? []).flatMap { observation -> [OCRHanjaRun] in
+        let handler = VNImageRequestHandler(cgImage: image, orientation: .up)
+        let request = hanjaRequest(usesLanguageCorrection: true)
+        try handler.perform([request])
+        let candidates = (request.results ?? []).flatMap { observation -> [OCRHanjaRun] in
             guard let candidate = observation.topCandidates(1).first else { return [] }
             return OCRHanjaParentheses.hanjaRuns(in: candidate.string).compactMap { run in
                 guard let shape = try? candidate.boundingBox(for: run) else { return nil }
@@ -180,6 +180,25 @@ enum OCRTextRecognizer {
                 return OCRHanjaRun(text: String(candidate.string[run]), boundingBox: boundingBox(of: corners))
             }
         }
+        guard !candidates.isEmpty else { return [] }
+        let rereads = candidates.map { run in
+            let reread = hanjaRequest(usesLanguageCorrection: false)
+            reread.regionOfInterest = OCRHanjaParentheses.rereadRegion(around: run.boundingBox)
+            return reread
+        }
+        try handler.perform(rereads)
+        return zip(candidates, rereads).compactMap { run, reread in
+            let texts = (reread.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            return OCRHanjaParentheses.isConfirmed(run, byRereading: texts) ? run : nil
+        }
+    }
+
+    private static func hanjaRequest(usesLanguageCorrection: Bool) -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["zh-Hant"]
+        request.usesLanguageCorrection = usesLanguageCorrection
+        return request
     }
 
     private static func boundingBox(of corners: [CGPoint]) -> CGRect {
