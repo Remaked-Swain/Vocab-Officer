@@ -750,13 +750,78 @@ final class LearningCoordinatorTests: XCTestCase {
         XCTAssertEqual(word.reviewState?.latestWrongAt, testDate)
     }
 
-    func testReviewSessionUsesFourOldestDueMasteredWords() throws {
+    func testReviewSessionUsesOldestDueMasteredWordsUpToCeiling() throws {
         let context = try makeContext()
         let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
         try coordinator.saveDailySet(drafts(count: 100), date: testDate)
-        let masteredWords = Array(try context.fetch(FetchDescriptor<WordRecord>()).prefix(6))
+        let masteredWords = Array(try context.fetch(FetchDescriptor<WordRecord>()).prefix(12))
+        try makeDueForMaintenance(masteredWords)
+        try context.save()
 
-        for (index, word) in masteredWords.enumerated() {
+        let generated = try coordinator.generateSession(mode: .review, direction: .enToKo, date: testDate)
+        let masteredIDs = Set(masteredWords.map(\.id))
+        let selectedMasteredIDs = generated.1.map(\.word.id).filter(masteredIDs.contains)
+        let expectedOldestIDs = Set(masteredWords.suffix(10).map(\.id))
+
+        XCTAssertEqual(selectedMasteredIDs.count, 10)
+        XCTAssertEqual(Set(selectedMasteredIDs), expectedOldestIDs)
+    }
+
+    func testReviewSessionRaisesMaintenanceToCeilingForLargeBacklog() throws {
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        try coordinator.saveDailySet(drafts(count: 100), date: testDate)
+        let dueWords = Array(try context.fetch(FetchDescriptor<WordRecord>()).prefix(20))
+        try makeDueForMaintenance(dueWords)
+        try context.save()
+
+        let generated = try coordinator.generateSession(mode: .review, direction: .enToKo, date: testDate)
+        let dueIDs = Set(dueWords.map(\.id))
+
+        XCTAssertEqual(generated.1.count, 20)
+        XCTAssertEqual(generated.1.filter { dueIDs.contains($0.word.id) }.count, 10)
+    }
+
+    func testReviewSessionHonorsReservedMaintenanceWhenActiveReviewIsFull() throws {
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        try coordinator.saveDailySet(drafts(count: 100), date: testDate)
+        let words = try context.fetch(FetchDescriptor<WordRecord>())
+        let dueWords = Array(words.prefix(20))
+        let reviewWords = Array(words.dropFirst(20).prefix(20))
+        try makeDueForMaintenance(dueWords)
+        for word in reviewWords {
+            word.reviewState?.failureCheck = 1
+            word.reviewState?.activePriority = 1
+        }
+        try context.save()
+
+        let generated = try coordinator.generateSession(mode: .review, direction: .enToKo, date: testDate)
+        let dueIDs = Set(dueWords.map(\.id))
+        let reviewIDs = Set(reviewWords.map(\.id))
+
+        XCTAssertEqual(generated.1.count, 20)
+        XCTAssertEqual(generated.1.filter { dueIDs.contains($0.word.id) }.count, 10)
+        XCTAssertEqual(generated.1.filter { reviewIDs.contains($0.word.id) }.count, 10)
+    }
+
+    func testReviewSessionBackfillsLeftoverSlotsWithDueMaintenance() throws {
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        try coordinator.saveDailySet(drafts(count: 12), date: testDate)
+        let dueWords = Array(try context.fetch(FetchDescriptor<WordRecord>()).prefix(8))
+        try makeDueForMaintenance(dueWords)
+        try context.save()
+
+        let generated = try coordinator.generateSession(mode: .review, direction: .enToKo, date: testDate)
+        let dueIDs = Set(dueWords.map(\.id))
+
+        XCTAssertEqual(generated.1.count, 12)
+        XCTAssertEqual(generated.1.filter { dueIDs.contains($0.word.id) }.count, 8)
+    }
+
+    private func makeDueForMaintenance(_ words: [WordRecord]) throws {
+        for (index, word) in words.enumerated() {
             let lastTestedAt = testDate.addingTimeInterval(-TimeInterval(20 + index) * 86_400)
             word.statusRaw = "mastered"
             word.reviewState?.lastTestedAt = lastTestedAt
@@ -765,15 +830,6 @@ final class LearningCoordinatorTests: XCTestCase {
                 SeoulCalendar.day(for: lastTestedAt.addingTimeInterval(-TimeInterval(offset) * 86_400))
             }
         }
-        try context.save()
-
-        let generated = try coordinator.generateSession(mode: .review, direction: .enToKo, date: testDate)
-        let masteredIDs = Set(masteredWords.map(\.id))
-        let selectedMasteredIDs = generated.1.map(\.word.id).filter(masteredIDs.contains)
-        let expectedOldestIDs = Set(masteredWords.suffix(4).map(\.id))
-
-        XCTAssertEqual(selectedMasteredIDs.count, 4)
-        XCTAssertEqual(Set(selectedMasteredIDs), expectedOldestIDs)
     }
 
     func testMixedSessionCapsMaintenanceAtTwoWords() throws {
