@@ -82,7 +82,13 @@ paths:
   counts the words as shown.
 - Multiple choice (`QuestionFormat.multipleChoice`): one correct + three
   seeded-shuffled distractors; questions lacking distractors are dropped;
-  attempts store the selected label.
+  attempts store the selected label. Distractors come from the Domain
+  `DistractorSelector` over the session's cached candidate pool (O(pool) per
+  question): most similar to the answer first (surface form from the Korean
+  ending or English suffix, then label length, then meaning count), seeded
+  order breaking ties and filling with dissimilar ones; a word sharing any
+  normalized meaning (parentheticals ignored) or label with the answer is
+  never an option, in either direction. (#58)
 - `failureCheck` is historical (+1 per final wrong/unknown, max 3, never
   reduced). `activePriority` is separate: two consecutive E→K correct reduce
   it by one; two consecutive correct in both directions also reduce it and

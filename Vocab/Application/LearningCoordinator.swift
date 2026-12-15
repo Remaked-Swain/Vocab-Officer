@@ -1332,11 +1332,12 @@ final class LearningCoordinator {
                 multipleChoiceCandidate(for: $0, direction: direction)
             }
             let choiceCandidatesByWordID = Dictionary(uniqueKeysWithValues: choiceCandidates.map { ($0.wordID, $0) })
+            let distractorPool = choiceCandidates.map(\.distractorCandidate)
             for word in selected {
                 guard let target = choiceCandidatesByWordID[word.id] else { continue }
                 guard let choices = multipleChoiceOptions(
                     for: target,
-                    candidates: choiceCandidates,
+                    candidates: distractorPool,
                     sessionID: sessionID,
                     questionIndex: questions.count
                 ) else { continue }
@@ -1360,13 +1361,13 @@ final class LearningCoordinator {
     private struct MultipleChoiceCandidate {
         let wordID: UUID
         let label: String
-        let deduplicationKey: String
         let matchedMeaningID: UUID?
+        let distractorCandidate: DistractorCandidate
     }
 
     private func multipleChoiceOptions(
         for target: MultipleChoiceCandidate,
-        candidates: [MultipleChoiceCandidate],
+        candidates: [DistractorCandidate],
         sessionID: UUID,
         questionIndex: Int
     ) -> [MultipleChoiceOption]? {
@@ -1376,11 +1377,13 @@ final class LearningCoordinator {
             isCorrect: true,
             matchedMeaningID: target.matchedMeaningID
         )
-        let distractors = multipleChoiceDistractors(
-            for: target,
-            candidates: candidates,
+        let distractors = DistractorSelector().distractors(
+            for: target.distractorCandidate,
+            from: candidates,
             seed: "\(sessionID.uuidString)-\(questionIndex)-\(target.wordID.uuidString)-distractors"
-        )
+        ).map {
+            MultipleChoiceOption(id: UUID(), label: $0.label, isCorrect: false, matchedMeaningID: nil)
+        }
         let options = [correct] + distractors
         guard options.count == 4 else { return nil }
         return stableShuffle(
@@ -1389,47 +1392,16 @@ final class LearningCoordinator {
         )
     }
 
-    private func multipleChoiceDistractors(
-        for target: MultipleChoiceCandidate,
-        candidates: [MultipleChoiceCandidate],
-        seed: String
-    ) -> [MultipleChoiceOption] {
-        var selected: [(rank: UInt64, tieBreaker: String, key: String, option: MultipleChoiceOption)] = []
-        var selectedKeys = Set([target.deduplicationKey])
-        for candidate in candidates where candidate.wordID != target.wordID {
-            guard !selectedKeys.contains(candidate.deduplicationKey) else { continue }
-            let tieBreaker = candidate.wordID.uuidString
-            let entry = (
-                rank: stableHash("\(seed)-\(tieBreaker)"),
-                tieBreaker: tieBreaker,
-                key: candidate.deduplicationKey,
-                option: MultipleChoiceOption(
-                    id: UUID(),
-                    label: candidate.label,
-                    isCorrect: false,
-                    matchedMeaningID: nil
-                )
-            )
-            selected.append(entry)
-            selectedKeys.insert(candidate.deduplicationKey)
-            selected.sort {
-                if $0.rank != $1.rank { return $0.rank < $1.rank }
-                return $0.tieBreaker < $1.tieBreaker
-            }
-            if selected.count > 3 {
-                selectedKeys.remove(selected.removeLast().key)
-            }
-        }
-        return selected.map(\.option)
-    }
-
+    /// Built once per session for every pool word, so the per-question
+    /// selector only compares precomputed features.
     private func multipleChoiceCandidate(
         for word: WordRecord,
         direction: PracticeDirection
     ) -> MultipleChoiceCandidate? {
+        let meanings = word.activeMeanings.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let meaningParts = meanings.flatMap { MeaningTextSplitter.split($0.text) }
         switch direction {
         case .enToKo:
-            let meanings = word.activeMeanings.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             guard !meanings.isEmpty else { return nil }
             let matchedMeaningID = meanings.first(where: \.isTrackableCoreMeaning)?.id
                 ?? meanings.first(where: \.isCore)?.id
@@ -1438,8 +1410,13 @@ final class LearningCoordinator {
             return MultipleChoiceCandidate(
                 wordID: word.id,
                 label: label,
-                deduplicationKey: TextNormalizer.normalizeKorean(label),
-                matchedMeaningID: matchedMeaningID
+                matchedMeaningID: matchedMeaningID,
+                distractorCandidate: DistractorCandidate(
+                    id: word.id,
+                    label: label,
+                    labelParts: meaningParts,
+                    meanings: meaningParts
+                )
             )
         case .koToEn:
             let term = word.term.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1447,8 +1424,13 @@ final class LearningCoordinator {
             return MultipleChoiceCandidate(
                 wordID: word.id,
                 label: term,
-                deduplicationKey: TextNormalizer.normalizeEnglish(term),
-                matchedMeaningID: nil
+                matchedMeaningID: nil,
+                distractorCandidate: DistractorCandidate(
+                    id: word.id,
+                    label: term,
+                    labelParts: [term],
+                    meanings: meaningParts
+                )
             )
         }
     }
@@ -1463,12 +1445,7 @@ final class LearningCoordinator {
     }
 
     private func stableHash(_ value: String) -> UInt64 {
-        var hash: UInt64 = 14_695_981_039_346_656_037
-        for byte in value.utf8 {
-            hash ^= UInt64(byte)
-            hash &*= 1_099_511_628_211
-        }
-        return hash
+        StableHash.fnv1a(value)
     }
 
     private func invalidateSessionCandidateCache() {
