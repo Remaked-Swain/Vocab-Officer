@@ -79,6 +79,25 @@ enum OCRHanjaParentheses {
         return groups
     }
 
+    /// The crop a run is re-read from: the run with half a line height of
+    /// margin on every side, so its parentheses are in view, clamped to
+    /// the image.
+    static func rereadRegion(around box: CGRect) -> CGRect {
+        let margin = box.height / 2
+        return box
+            .insetBy(dx: -margin, dy: -margin)
+            .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+
+    /// Real hanja read the same from their own crop; Hangul the Chinese
+    /// model turned into ideographs comes back different or not at all
+    /// (`是利号` → `号号`, `量` → nothing).
+    static func isConfirmed(_ run: OCRHanjaRun, byRereading texts: [String]) -> Bool {
+        texts.contains { text in
+            hanjaRuns(in: text).contains { text[$0] == run.text }
+        }
+    }
+
     /// The hanja run whose center lies inside a group's box, if any.
     static func hanja(inside box: CGRect, runs: [OCRHanjaRun]) -> String? {
         runs.first { box.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY)) }?.text
