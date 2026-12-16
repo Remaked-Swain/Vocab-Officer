@@ -48,9 +48,10 @@ paths:
   re-exposure; leftover slots take more due maintenance (same ceiling)
   before the latest registration day. Mixed keeps its cap of 2. The
   active-review slots come from `ReviewSessionSelectionPolicy` (#64): words
-  not presented that Seoul day before ones that were; within each group the
-  highest priority tier takes at most 8 of 14 slots (scaled, rounded up,
-  when maintenance shrinks them) and lower tiers fill the rest by oldest
+  not presented that Seoul day (top-tier backfill included) before any
+  that were; the highest priority tier takes at most 8 of the 14 slots in
+  total, one cap shared by both groups (scaled, rounded up, when
+  maintenance shrinks the slots), and lower tiers fill the rest by oldest
   presentation; a short tier backfills from the other.
 - Mixed: caps of 6 promotion-due, 4 active-review, 2 due maintenance;
   multi-category words count against every cap; broad rotation fills the
