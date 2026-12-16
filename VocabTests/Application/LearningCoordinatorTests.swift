@@ -1006,6 +1006,33 @@ final class LearningCoordinatorTests: XCTestCase {
         XCTAssertTrue(Set(generated.1.map(\.word.id)).isDisjoint(with: Set(previouslyPresentedIDs)))
     }
 
+    func testSecondReviewOnSameDayDefersTodaysWordsAndCapsTopPriorityTier() throws {
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        try coordinator.saveDailySet(drafts(count: 60), date: testDate)
+        let words = try context.fetch(FetchDescriptor<WordRecord>()).sorted { $0.normalizedTerm < $1.normalizedTerm }
+        for (index, word) in words.enumerated() {
+            let state = word.reviewState ?? ReviewStateRecord()
+            state.failureCheck = index < 30 ? 3 : 1
+            state.activePriority = index < 30 ? 3 : 1
+            word.reviewState = state
+        }
+        let topTierIDs = Set(words.prefix(30).map(\.id))
+        let presentedTodayIDs = Array(words.prefix(10).map(\.id))
+        context.insert(TestSessionRecord(directionRaw: PracticeDirection.enToKo.rawValue, modeRaw: SessionMode.review.rawValue, seoulDay: "2026-05-25", wordIDs: presentedTodayIDs, wasReduced: false, startedAt: testDate.addingTimeInterval(-60)))
+        try context.save()
+
+        let generated = try coordinator.generateSession(mode: .review, direction: .enToKo, date: testDate)
+        let selectedIDs = generated.1.map(\.word.id)
+
+        // 20 unseen top-tier words exist, so before #64 the session held no
+        // lower-tier word; now the 14 review slots hold 8 top + 6 lower and
+        // the leftover 6 slots continue with the remaining top tier.
+        XCTAssertEqual(selectedIDs.count, 20)
+        XCTAssertTrue(Set(selectedIDs).isDisjoint(with: Set(presentedTodayIDs)))
+        XCTAssertEqual(selectedIDs.filter { !topTierIDs.contains($0) }.count, 6)
+    }
+
     func testReviewSessionCapsInitialFailuresThenUsesPreviousSetBeforeRemainingFailures() throws {
         let context = try makeContext()
         let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
