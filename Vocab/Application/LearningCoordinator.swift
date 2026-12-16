@@ -602,7 +602,6 @@ final class LearningCoordinator {
             )
             selected = Array(legacyLooseCandidates.prefix(20))
         case .review:
-            let orderedReview = orderedReviewCandidates()
             let previousRegistrationCandidates = fairOrder(registeredWords(on: previousDay), exposure: exposure)
             let reference = referenceCandidates()
             let reservedMaintenanceCount = maintenancePolicy.reviewReservedQuestions(
@@ -613,7 +612,16 @@ final class LearningCoordinator {
                 masteryMaintenanceCandidates.prefix(maintenancePolicy.reviewQuestionCeiling)
             )
             let activeCapacity = 20 - masteryMaintenance.count
-            selected = Array(orderedReview.prefix(min(14, activeCapacity)))
+            let reviewSelection = ReviewSessionSelectionPolicy()
+            let reviewSlots = min(reviewSelection.regularSlots, activeCapacity)
+            let orderedReview = fairReviewOrder(
+                orderedReviewCandidates(),
+                policy: reviewSelection,
+                slots: reviewSlots,
+                exposure: exposure,
+                alreadyPresentedTodayIDs: alreadyPresentedTodayIDs
+            )
+            selected = Array(orderedReview.prefix(reviewSlots))
             appendUnique(from: promotionCandidates, to: &selected, limit: activeCapacity)
             appendUnique(
                 from: previousRegistrationCandidates,
@@ -1660,6 +1668,29 @@ final class LearningCoordinator {
             }
             return lhs.randomRank < rhs.randomRank
         }.map(\.word)
+    }
+
+    /// Applies the Review same-day deferral and top-tier cap (#64) to
+    /// candidates already in `reviewOrder`.
+    private func fairReviewOrder(
+        _ reviewOrdered: [WordRecord],
+        policy: ReviewSessionSelectionPolicy,
+        slots: Int,
+        exposure: [UUID: PresentationStats],
+        alreadyPresentedTodayIDs: Set<UUID>
+    ) -> [WordRecord] {
+        let wordsByID = Dictionary(uniqueKeysWithValues: reviewOrdered.map { ($0.id, $0) })
+        let candidates = reviewOrdered.map { word in
+            let presentation = exposure[word.id] ?? PresentationStats()
+            return ReviewSessionSelectionPolicy.Candidate(
+                id: word.id,
+                priority: word.reviewState?.activePriority ?? 0,
+                lastPresentedAt: presentation.lastPresentedAt,
+                presentationCount: presentation.count,
+                wasPresentedToday: alreadyPresentedTodayIDs.contains(word.id)
+            )
+        }
+        return policy.order(candidates, slots: slots).compactMap { wordsByID[$0] }
     }
 
     private func appendUnique(from candidates: [WordRecord], to selected: inout [WordRecord], limit: Int) {
