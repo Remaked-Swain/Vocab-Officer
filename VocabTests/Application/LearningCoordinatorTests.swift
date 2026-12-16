@@ -1595,6 +1595,28 @@ final class LearningCoordinatorTests: XCTestCase {
         XCTAssertEqual(question.word.reviewState?.latestWrongDirection, PracticeDirection.enToKo.rawValue)
     }
 
+    func testRecomputedPriorityRisesOncePerDayRegardlessOfFailureHistory() throws {
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        try coordinator.saveDailySet(drafts(count: 10), date: testDate)
+        let word = try XCTUnwrap(context.fetch(FetchDescriptor<WordRecord>()).first)
+        let failures = try ["2026-05-20T00:00:00Z", "2026-05-20T01:00:00Z", "2026-05-21T00:00:00Z"].map {
+            try XCTUnwrap(ISO8601DateFormatter().date(from: $0))
+        }
+        for (index, answeredAt) in failures.enumerated() {
+            let attempt = AttemptRecord(directionRaw: PracticeDirection.enToKo.rawValue, modeRaw: SessionMode.review.rawValue, sessionID: UUID(), questionIndex: index, seoulDay: SeoulCalendar.day(for: answeredAt), prompt: "failure-\(index)", submittedAnswer: "오답", automaticJudgementRaw: FinalResult.incorrect.rawValue, finalJudgementRaw: FinalResult.incorrect.rawValue, matchedMeaningID: nil, answeredAt: answeredAt)
+            attempt.word = word
+            word.appendAttempt(attempt)
+            context.insert(attempt)
+        }
+        try context.save()
+
+        coordinator.recomputeReviewState(for: word)
+
+        XCTAssertEqual(word.reviewState?.failureCheck, 3)
+        XCTAssertEqual(word.reviewState?.activePriority, 2)
+    }
+
     func testCompactionEventuallyRemovesOldAttemptsAndSessions() throws {
         let context = try makeContext()
         let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)

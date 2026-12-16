@@ -95,9 +95,13 @@ paths:
   normalized meaning (parentheticals ignored) or label with the answer is
   never an option, in either direction. (#58)
 - `failureCheck` is historical (+1 per final wrong/unknown, max 3, never
-  reduced). `activePriority` is separate: two consecutive E→K correct reduce
-  it by one; two consecutive correct in both directions also reduce it and
-  reset both streaks. A corrected automatic mistake never commits a failure.
+  reduced). `activePriority` is separate (`ReviewPriorityPolicy`, used by
+  both the Domain fold and coordinator replay): a final wrong/unknown raises
+  it one step (max 3), at most once per Seoul day (a same-day repeat keeps it
+  ≥ 1); `failureCheck` never sets it, so a slip on a once-hard word restarts
+  low (#63). Two consecutive E→K correct reduce it by one; two consecutive
+  correct in both directions also reduce it and reset both streaks. A
+  corrected automatic mistake never commits a failure.
 
 ## Lifecycle
 
