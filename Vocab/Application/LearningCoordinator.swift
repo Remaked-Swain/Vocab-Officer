@@ -1052,6 +1052,7 @@ final class LearningCoordinator {
             meaningSuccessDays: Dictionary(uniqueKeysWithValues: activeMeanings.map { ($0.id, []) })
         )
 
+        let priorityPolicy = ReviewPriorityPolicy()
         let attempts = replayPlan.canonicalAttempts.sorted { lhs, rhs in
             lhs.answeredAt == rhs.answeredAt
                 ? lhs.id.uuidString < rhs.id.uuidString
@@ -1065,7 +1066,11 @@ final class LearningCoordinator {
             switch result {
             case .incorrect, .unknown:
                 expected.failureCheck = min(expected.failureCheck + 1, 3)
-                expected.activePriority = max(expected.activePriority, expected.failureCheck)
+                expected.activePriority = priorityPolicy.priorityAfterFailure(
+                    expected.activePriority,
+                    at: attempt.answeredAt,
+                    previousFailureAt: expected.latestWrongAt
+                )
                 expected.latestWrongDirection = direction.rawValue
                 expected.latestWrongAt = attempt.answeredAt
                 if direction == .enToKo {

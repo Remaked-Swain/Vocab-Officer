@@ -158,6 +158,30 @@ public struct StudyCalendar: Sendable {
     }
 }
 
+/// How a wrong or unknown answer moves review priority. The failure count is
+/// lifetime history; letting it set priority made any slip on a once-hard word
+/// jump straight to the maximum, so a failure raises priority one step, once
+/// per Seoul day.
+public struct ReviewPriorityPolicy: Sendable {
+    public let maximumPriority: Int
+    public let studyCalendar: StudyCalendar
+
+    public init(maximumPriority: Int = 3, studyCalendar: StudyCalendar = StudyCalendar()) {
+        precondition(maximumPriority > 0)
+        self.maximumPriority = maximumPriority
+        self.studyCalendar = studyCalendar
+    }
+
+    /// A repeat failure on the same day keeps the word under review without
+    /// raising it again.
+    public func priorityAfterFailure(_ priority: Int, at date: Date, previousFailureAt: Date?) -> Int {
+        if let previousFailureAt, studyCalendar.isSameDay(previousFailureAt, date) {
+            return max(priority, 1)
+        }
+        return min(priority + 1, maximumPriority)
+    }
+}
+
 public struct ProgressPolicy: Sendable {
     public let studyCalendar: StudyCalendar
     public let successDayRequirement: Int
@@ -173,6 +197,10 @@ public struct ProgressPolicy: Sendable {
         self.studyCalendar = studyCalendar
         self.successDayRequirement = successDayRequirement
         self.maximumFailureCheck = maximumFailureCheck
+    }
+
+    private var priorityPolicy: ReviewPriorityPolicy {
+        ReviewPriorityPolicy(studyCalendar: studyCalendar)
     }
 
     public func state(
@@ -194,7 +222,11 @@ public struct ProgressPolicy: Sendable {
             switch attempt.judgement {
             case .incorrect, .unknown:
                 state.failureCheck = min(state.failureCheck + 1, maximumFailureCheck)
-                state.activePriority = max(state.activePriority, state.failureCheck)
+                state.activePriority = priorityPolicy.priorityAfterFailure(
+                    state.activePriority,
+                    at: attempt.occurredAt,
+                    previousFailureAt: state.latestWrongAt
+                )
                 state.latestWrongDirection = attempt.direction
                 state.latestWrongAt = attempt.occurredAt
                 if attempt.direction == .enToKo {

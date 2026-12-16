@@ -78,6 +78,51 @@ final class StudyPoliciesTests: XCTestCase {
         XCTAssertFalse(state.isMastered)
     }
 
+    func testFailureRaisesPriorityOneStepPerDayUpToMaximum() {
+        let priority = ReviewPriorityPolicy()
+        let morning = date("2026-05-25T00:00:00Z")
+        let evening = date("2026-05-25T10:00:00Z")
+        let nextDay = date("2026-05-26T00:00:00Z")
+
+        XCTAssertEqual(priority.priorityAfterFailure(0, at: morning, previousFailureAt: nil), 1)
+        XCTAssertEqual(priority.priorityAfterFailure(1, at: evening, previousFailureAt: morning), 1)
+        XCTAssertEqual(priority.priorityAfterFailure(0, at: evening, previousFailureAt: morning), 1)
+        XCTAssertEqual(priority.priorityAfterFailure(1, at: nextDay, previousFailureAt: morning), 2)
+        XCTAssertEqual(priority.priorityAfterFailure(3, at: nextDay, previousFailureAt: morning), 3)
+    }
+
+    func testSlipAfterRecoveryRestartsAtLowPriorityDespiteFailureHistory() {
+        let word = makeWord()
+        let meaningID = word.coreMeanings[0].id
+        var attempts = ["2026-05-01", "2026-05-02", "2026-05-03"].map {
+            attempt(word, .enToKo, .incorrect, "\($0)T00:00:00Z")
+        }
+        attempts += (0..<6).map { index in
+            attempt(word, .enToKo, .correct, "2026-05-04T00:0\(index):00Z", matchedMeaningID: meaningID)
+        }
+        attempts.append(attempt(word, .enToKo, .incorrect, "2026-06-01T00:00:00Z"))
+
+        let state = policy.state(for: word, attempts: attempts)
+
+        XCTAssertEqual(state.failureCheck, 3)
+        XCTAssertEqual(state.activePriority, 1)
+    }
+
+    func testFailuresOnOneDayRaisePriorityOnceAndSeparateDaysEscalate() {
+        let word = makeWord()
+        let sameDay = (0..<3).map { attempt(word, .enToKo, .unknown, "2026-05-25T00:0\($0):00Z") }
+        let separateDays = ["2026-05-25", "2026-05-26", "2026-05-27"].map {
+            attempt(word, .enToKo, .incorrect, "\($0)T00:00:00Z")
+        }
+
+        let sameDayState = policy.state(for: word, attempts: sameDay)
+        let separateDayState = policy.state(for: word, attempts: separateDays)
+
+        XCTAssertEqual(sameDayState.failureCheck, 3)
+        XCTAssertEqual(sameDayState.activePriority, 1)
+        XCTAssertEqual(separateDayState.activePriority, 3)
+    }
+
     func testEnglishToKoreanOnlyRoutineCanReduceReviewPriority() {
         let word = makeWord()
         let attempts = [
@@ -362,9 +407,10 @@ final class StudyPoliciesTests: XCTestCase {
     }
 
     func testTerminalMasteryKeepsHistoricalPriority() {
-        let word = makeWord(createdAt: date("2026-05-01T00:00:00Z"))
-        let wrongAttempts = (0..<3).map { index in
-            attempt(word, .enToKo, .incorrect, "2026-05-01T00:0\(index):00Z")
+        let word = makeWord(createdAt: date("2026-04-29T00:00:00Z"))
+        // Separate days: same-day failures raise priority only once.
+        let wrongAttempts = ["2026-04-29", "2026-04-30", "2026-05-01"].map { day in
+            attempt(word, .enToKo, .incorrect, "\(day)T00:00:00Z")
         }
         let successAttempts = [
             "2026-05-02T00:00:00Z",
