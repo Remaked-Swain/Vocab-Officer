@@ -64,8 +64,12 @@ enum IntakeScheduleFeedback {
             ))
         }
         if schedule.isMaintenanceBacklogged {
+            let fewest = schedule.maintenanceMinimumReviewSessionCount
+            let most = schedule.maintenanceReviewSessionCount
+            let sessions = fewest == most ? "\(most)회" : "\(fewest)~\(most)회"
+            let pace = schedule.maintenanceClearingDays.map { "(최근 학습 속도로 최대 \($0)일)" } ?? ""
             items.append(FeedbackItem(
-                text: "밀린 장기정착 점검이 \(input.dueMaintenanceCount)개입니다. 새 단어를 추가하기 전에 복습 테스트를 먼저 진행하세요.",
+                text: "밀린 장기정착 점검이 \(input.dueMaintenanceCount)개입니다. 복습 테스트를 \(sessions) 진행하면 모두 점검할 수 있습니다\(pace). 새 단어는 그 뒤에 추가하세요.",
                 systemImage: "tray.full",
                 color: .orange
             ))
