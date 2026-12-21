@@ -8,6 +8,8 @@ public struct IntakeScheduleInput: Sendable, Equatable {
     /// Questions answered in the observed window (words per completed
     /// session, summed).
     public let completedQuestionCount: Int
+    /// Sessions completed in the observed window.
+    public let completedSessionCount: Int
     public let observedDayCount: Int
     public let dueMaintenanceCount: Int
     public let targetExamDays: [String]
@@ -17,6 +19,7 @@ public struct IntakeScheduleInput: Sendable, Equatable {
         lastIntakeDay: String?,
         lastIntakeWordCount: Int,
         completedQuestionCount: Int,
+        completedSessionCount: Int,
         observedDayCount: Int,
         dueMaintenanceCount: Int,
         targetExamDays: [String]
@@ -25,6 +28,7 @@ public struct IntakeScheduleInput: Sendable, Equatable {
         self.lastIntakeDay = lastIntakeDay
         self.lastIntakeWordCount = lastIntakeWordCount
         self.completedQuestionCount = completedQuestionCount
+        self.completedSessionCount = completedSessionCount
         self.observedDayCount = observedDayCount
         self.dueMaintenanceCount = dueMaintenanceCount
         self.targetExamDays = targetExamDays
@@ -44,31 +48,51 @@ public struct IntakeSchedule: Sendable, Equatable {
     /// day, so the batch added by then is the last one.
     public let isNextIntakeAfterFinalDay: Bool
     public let isMaintenanceBacklogged: Bool
+    /// Review sessions that answer every due maintenance check, at most: the
+    /// reservation alone, which shrinks with the backlog.
+    public let maintenanceReviewSessionCount: Int
+    /// The fewest such sessions: every one filled to the maintenance ceiling
+    /// by spare slots.
+    public let maintenanceMinimumReviewSessionCount: Int
+    /// Days the most sessions take at the recent daily session pace; `nil`
+    /// without completed sessions in the window.
+    public let maintenanceClearingDays: Int?
 }
 
-/// Advice only: it never blocks registration.
+/// Advice only: it never blocks registration. Maintenance intervals and the
+/// mastery bar are never relaxed to make room for intake; intake follows
+/// how fast the due checks are actually answered.
 public struct IntakeSchedulePolicy: Sendable {
     /// Questions one word needs before the exam: first exposure, a second
     /// success day (with retries) and about two maintenance checks.
     public let questionsPerWord: Int
     public let finalIntakeLeadDays: Int
-    /// More due checks than this (two full Review reservations) means the
-    /// library is not keeping up.
+    /// A backlog that takes longer than this at the recent session pace is
+    /// not being kept up with.
+    public let maintenanceBacklogToleranceDays: Int
+    /// Fallback without a recent session pace: more due checks than this (two
+    /// full Review reservations) count as a backlog.
     public let maintenanceBacklogThreshold: Int
+    public let maintenancePolicy: MasteryMaintenancePolicy
     public let studyCalendar: StudyCalendar
 
     public init(
         questionsPerWord: Int = 5,
         finalIntakeLeadDays: Int = 21,
+        maintenanceBacklogToleranceDays: Int = 2,
         maintenanceBacklogThreshold: Int = 20,
+        maintenancePolicy: MasteryMaintenancePolicy = MasteryMaintenancePolicy(),
         studyCalendar: StudyCalendar = StudyCalendar()
     ) {
         precondition(questionsPerWord > 0)
         precondition(finalIntakeLeadDays >= 0)
+        precondition(maintenanceBacklogToleranceDays >= 0)
         precondition(maintenanceBacklogThreshold >= 0)
         self.questionsPerWord = questionsPerWord
         self.finalIntakeLeadDays = finalIntakeLeadDays
+        self.maintenanceBacklogToleranceDays = maintenanceBacklogToleranceDays
         self.maintenanceBacklogThreshold = maintenanceBacklogThreshold
+        self.maintenancePolicy = maintenancePolicy
         self.studyCalendar = studyCalendar
     }
 
@@ -76,7 +100,15 @@ public struct IntakeSchedulePolicy: Sendable {
         let nextExamDay = input.targetExamDays.filter { $0 >= input.today }.min()
         let finalIntakeDay = nextExamDay.flatMap { shiftedDay($0, by: -finalIntakeLeadDays) }
         let intervalDays = intervalDays(for: input)
-        let recommendedIntakeDay = recommendedDay(for: input, intervalDays: intervalDays)
+        let reviewSessionCount = maintenanceReviewSessionCount(dueCount: input.dueMaintenanceCount)
+        let clearingDays = clearingDays(reviewSessionCount: reviewSessionCount, input: input)
+        let isMaintenanceBacklogged = clearingDays.map { $0 > maintenanceBacklogToleranceDays }
+            ?? (input.dueMaintenanceCount > maintenanceBacklogThreshold)
+        let recommendedIntakeDay = recommendedDay(
+            for: input,
+            intervalDays: intervalDays,
+            backlogClearingDays: isMaintenanceBacklogged ? clearingDays : nil
+        )
         let isIntakeClosed = finalIntakeDay.map { input.today > $0 } ?? false
         let isNextIntakeAfterFinalDay = !isIntakeClosed
             && finalIntakeDay.map { finalDay in (recommendedIntakeDay ?? input.today) > finalDay } ?? false
@@ -87,7 +119,11 @@ public struct IntakeSchedulePolicy: Sendable {
             recommendedIntakeDay: recommendedIntakeDay,
             isIntakeClosed: isIntakeClosed,
             isNextIntakeAfterFinalDay: isNextIntakeAfterFinalDay,
-            isMaintenanceBacklogged: input.dueMaintenanceCount > maintenanceBacklogThreshold
+            isMaintenanceBacklogged: isMaintenanceBacklogged,
+            maintenanceReviewSessionCount: reviewSessionCount,
+            maintenanceMinimumReviewSessionCount: (input.dueMaintenanceCount + maintenancePolicy.reviewQuestionCeiling - 1)
+                / maintenancePolicy.reviewQuestionCeiling,
+            maintenanceClearingDays: clearingDays
         )
     }
 
@@ -101,9 +137,38 @@ public struct IntakeSchedulePolicy: Sendable {
         return max(1, interval)
     }
 
-    private func recommendedDay(for input: IntakeScheduleInput, intervalDays: Int?) -> String? {
-        guard let lastIntakeDay = input.lastIntakeDay, let intervalDays else { return nil }
-        return shiftedDay(lastIntakeDay, by: intervalDays)
+    /// Replays the Review reservation, which every answered check leaves (a
+    /// pass schedules the next interval, a failure returns the word to
+    /// active), so it shares the session rule instead of copying its numbers.
+    /// Bound: O(due ÷ base quota) iterations.
+    private func maintenanceReviewSessionCount(dueCount: Int) -> Int {
+        var remaining = dueCount
+        var sessionCount = 0
+        while remaining > 0 {
+            remaining -= maintenancePolicy.reviewReservedQuestions(dueCount: remaining)
+            sessionCount += 1
+        }
+        return sessionCount
+    }
+
+    private func clearingDays(reviewSessionCount: Int, input: IntakeScheduleInput) -> Int? {
+        guard input.completedSessionCount > 0, input.observedDayCount > 0 else { return nil }
+        let sessionDays = reviewSessionCount * input.observedDayCount
+        return (sessionDays + input.completedSessionCount - 1) / input.completedSessionCount
+    }
+
+    /// A backlog pushes the next intake past the days it takes to clear.
+    private func recommendedDay(
+        for input: IntakeScheduleInput,
+        intervalDays: Int?,
+        backlogClearingDays: Int?
+    ) -> String? {
+        guard let lastIntakeDay = input.lastIntakeDay,
+              let intervalDays,
+              let intervalDay = shiftedDay(lastIntakeDay, by: intervalDays) else { return nil }
+        guard let backlogClearingDays,
+              let clearedDay = shiftedDay(input.today, by: backlogClearingDays) else { return intervalDay }
+        return max(intervalDay, clearedDay)
     }
 
     private func shiftedDay(_ dayKey: String, by days: Int) -> String? {
