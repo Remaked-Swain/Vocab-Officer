@@ -189,6 +189,53 @@ struct TestAnswerReviewView: View {
     }
 }
 
+/// The final judgement control of one reviewed answer.
+///
+/// iOS draws its own segments: a system segmented control claims a touch that
+/// rests on it, so the review list could not be dragged from there. Segments
+/// react to a tap gesture rather than a `Button`, which would also fire when a
+/// drag ends on it and silently change the judgement (#71).
+private struct FinalJudgementSelector: View {
+    @Binding var selection: FinalResult
+
+    var body: some View {
+        #if os(iOS)
+        HStack(spacing: 0) {
+            ForEach(FinalResult.judgementOrder, id: \.self) { judgement in
+                segment(judgement)
+            }
+        }
+        .padding(2)
+        .background(.quaternary, in: Capsule())
+        #else
+        Picker("최종 판정", selection: $selection) {
+            ForEach(FinalResult.judgementOrder, id: \.self) { judgement in
+                Text(judgement.title).tag(judgement)
+            }
+        }
+        .pickerStyle(.segmented)
+        #endif
+    }
+
+    #if os(iOS)
+    private func segment(_ judgement: FinalResult) -> some View {
+        let isSelected = selection == judgement
+        return Text(judgement.title)
+            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background {
+                if isSelected {
+                    Capsule().fill(judgement.tint.opacity(0.25))
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { selection = judgement }
+            .accessibilityLabel("최종 판정, \(judgement.title)")
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+    #endif
+}
+
 private struct TestAnswerReviewRow: View {
     @Binding var answer: PendingSessionAnswer
     let allowsAcceptedAlias: Bool
@@ -196,13 +243,8 @@ private struct TestAnswerReviewRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             AnswerComparisonView(question: answer.question, submittedAnswer: submittedAnswerText)
-            Picker("최종 판정", selection: $answer.finalResult) {
-                ForEach(FinalResult.judgementOrder, id: \.self) { judgement in
-                    Text(judgement.title).tag(judgement)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(maxWidth: 360)
+            FinalJudgementSelector(selection: $answer.finalResult)
+                .frame(maxWidth: 360)
             if answer.isCorrectedToCorrect {
                 correctionDetails
             }
