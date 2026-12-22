@@ -13,6 +13,8 @@ struct WordSummary: Identifiable, Hashable, Sendable {
     let activePriority: Int
     let failureCheck: Int
     let lastPresentedAt: Date?
+    /// Set by `MemoryAidIndex`; false on pages that do not show memory aids.
+    var hasMemoryAid = false
 
     /// Every active meaning, joined for display. The relationship stores no order.
     var meaningsText: String {
@@ -133,7 +135,7 @@ enum VocabLibraryReadModel {
         let context = ModelContext(container)
         var descriptor = FetchDescriptor<WordRecord>(predicate: #Predicate { $0.deletedAt == nil })
         descriptor.relationshipKeyPathsForPrefetching = [\.meanings, \.reviewState]
-        let words = try context.fetch(descriptor).map(WordSummary.init)
+        let words = try MemoryAidIndex(context: context).marking(context.fetch(descriptor).map(WordSummary.init))
         return StudyCardsSnapshot(groups: RegistrationDayGroup.groups(from: words), wordCount: words.count)
     }
 
@@ -167,7 +169,8 @@ enum VocabLibraryReadModel {
             }
         )
         descriptor.relationshipKeyPathsForPrefetching = [\.meanings, \.reviewState]
-        return ReviewCandidateList.words(from: try context.fetch(descriptor))
+        return try MemoryAidIndex(context: context)
+            .marking(ReviewCandidateList.words(from: context.fetch(descriptor)))
     }
 
     /// Resolves a library search to ordered word IDs, or `nil` for a blank query
@@ -193,7 +196,7 @@ enum VocabLibraryReadModel {
             descriptor.fetchLimit = limit
             descriptor.fetchOffset = offset
             descriptor.relationshipKeyPathsForPrefetching = [\.meanings, \.reviewState]
-            return try context.fetch(descriptor).map(WordSummary.init)
+            return try MemoryAidIndex(context: context).marking(context.fetch(descriptor).map(WordSummary.init))
         }
 
         guard offset < searchIDs.count else { return [] }
@@ -207,7 +210,7 @@ enum VocabLibraryReadModel {
         let wordsByID = Dictionary(
             uniqueKeysWithValues: try context.fetch(descriptor).map { ($0.id, WordSummary($0)) }
         )
-        return pageIDs.compactMap { wordsByID[$0] }
+        return try MemoryAidIndex(context: context).marking(pageIDs.compactMap { wordsByID[$0] })
     }
 
     @concurrent

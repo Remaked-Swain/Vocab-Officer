@@ -232,7 +232,7 @@ final class MemoryAidServiceTests: XCTestCase {
         let stored = try XCTUnwrap(try service.storedAid(for: word))
         XCTAssertEqual(stored.markdown, Self.fiveSectionAid)
         XCTAssertEqual(stored.generatedAt.timeIntervalSinceNow, -300, accuracy: 5)
-        XCTAssertEqual(stored.model, .gemini38Flash)
+        XCTAssertEqual(stored.authorName, MemoryAidModel.gemini38Flash.displayName)
     }
 
     /// Written under prompt version 4, which always filled five sections.

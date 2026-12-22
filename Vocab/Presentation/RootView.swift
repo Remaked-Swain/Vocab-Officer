@@ -721,6 +721,8 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            MemoryAidTransferSection()
+
             Section("암기 도움 API") {
                 Picker("기본 모델", selection: $memoryAidModel) {
                     ForEach(MemoryAidModel.allCases) { model in

@@ -81,7 +81,9 @@ struct StudyCardsView: View {
                                 showsMeaning: Binding(
                                     get: { faceStates[word.id] ?? false },
                                     set: { faceStates[word.id] = $0 }
-                                )
+                                ),
+                                height: 170,
+                                footnote: word.memoryAidStatusText
                             ) {
                                 StudyCardActions(word: word) {
                                     openEditor(for: word)
@@ -240,7 +242,7 @@ struct ReviewView: View {
                 ScrollView {
                     LazyVGrid(columns: VocabMetrics.cardGridColumns, spacing: VocabMetrics.cardGridSpacing) {
                         ForEach(candidates) { word in
-                            ReviewWordCard(word: word) {
+                            ReviewWordCard(word: word, footnote: word.memoryAidStatusText) {
                                 WordMemoryAidButton(word: word)
                             }
                         }
@@ -310,6 +312,9 @@ struct LibraryView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+                    Text(word.memoryAidStatusText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     WordMemoryAidButton(word: word)
                     Button {
                         openEditor(for: word)
