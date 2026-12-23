@@ -19,6 +19,9 @@ outside temporary directories.
 3. Check correctness, regressions, data-loss and sync safety, requirement
    coverage, test credibility, complexity, cache lifetime, architecture
    direction and readability. A changed policy must be reflected in its rule.
+   Look for existing use cases the diff changes, weakens or removes
+   (`CLAUDE.md` Workflow 2); one without a user decision recorded in the
+   unit's issue is a blocking finding.
 4. For Swift apply `.claude/rules/swift.md` contextual rules: early-exit
    `guard`, loop choice, naming, actor boundaries, dependencies.
 5. Re-run cheap read-only checks to confirm evidence:

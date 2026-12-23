@@ -28,21 +28,30 @@ one explicitly when a change affects its area without touching those paths.
    the open issue it belongs to, and switch to that issue's branch. Never
    edit on `develop` or `main`, and never split one unit into several
    branches and PRs.
-2. Before tests, review the change for time/space complexity, cache lifetime,
+2. Never change what an existing use case does without the user's decision.
+   While planning, trace every entry point, automatic behavior, default,
+   displayed value and stored result the work touches on both platforms, and
+   list each use case it changes, weakens or removes (including one that
+   still exists but loses its purpose): before, after, who is affected. Put
+   that list to the user as explicit decisions, apart from the general plan,
+   before the first edit; approval of a plan that omitted an item does not
+   cover it. Record the decisions in the unit's issue. One found during the
+   work stops that part until the user decides. If none is affected, say so.
+3. Before tests, review the change for time/space complexity, cache lifetime,
    architecture direction, SOLID and readability. Performance and readability
    are acceptance criteria for every change.
-3. Verify with the `verify` skill: focused tests only during a stage. Full
+4. Verify with the `verify` skill: focused tests only during a stage. Full
    builds need user approval until the stage is complete; `--final` and
    `script/build_and_run.sh --install-verify` are final-stage only.
-4. Code, persistence, sync, security, deletion, release and harness changes
+5. Code, persistence, sync, security, deletion, release and harness changes
    need the `auditor` subagent before commit; use the `audit` skill.
    Questions, inspection and command-only work need no Auditor.
-5. When a change alters a recorded policy, update it in the same change.
+6. When a change alters a recorded policy, update it in the same change.
    A new, changed or removed convention from the user goes through the
    `convention` skill.
-6. Commit each logical change separately on the unit's branch, then open
+7. Commit each logical change separately on the unit's branch, then open
    its PR to the branch it started from, closing its issue.
-7. Every reply to the user (chat answers, summaries, questions, next-step
+8. Every reply to the user (chat answers, summaries, questions, next-step
    recaps and buttons) and every issue and PR title and body is written in
    Korean; keep code identifiers, commands, paths and quoted output as they
    are. Commit messages stay in English.
