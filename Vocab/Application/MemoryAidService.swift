@@ -241,214 +241,212 @@ enum MemoryAidRequestPolicy {
 }
 
 struct MemoryAidPromptBuilder {
-    static let version = 4
+    static let version = 5
 
     static func build(for word: WordRecord) -> String {
-        let meanings = word.activeMeanings.map(\.text).joined(separator: ", ")
+        """
+        You help a Korean learner memorize one English vocabulary item for a Korean public-service exam.
+        The learner sees the word, tries to recall its meaning, and only then reads your answer.
 
-        return """
-        You are helping a Korean learner memorize one English vocabulary item for a public-service exam.
+        \(subject(of: word))
 
-        Word: \(word.term)
-        Meanings: \(meanings)
-
-        Write high-quality study help in Korean using Markdown.
-        Follow these rules:
-        - Be accurate. If etymology or a comparison is uncertain, say that it is uncertain instead of fabricating.
-        - Make every bullet specific to this word and its Korean meaning. Avoid generic placeholders.
-        - Prefer a memorable mental image, sound cue, word-form cue, or exam-use contrast over encyclopedia-style explanation.
-        - Keep the whole answer compact and scannable, but each bullet must be useful on its own.
-        - The English example must use "\(word.term)" naturally and the Korean line must translate that exact example.
-        - Output must use exactly these sections in this order:
-          ## 한줄 기억
-          ## 형태/어원
-          ## 연상 포인트
-          ## 예문
-          ## 비교
-        - Under ## 한줄 기억, write exactly one bullet line: "- ..."
-        - Under ## 형태/어원, write exactly one bullet line: "- ..."
-        - Under ## 연상 포인트, write exactly one bullet line: "- ..."
-        - Under ## 예문, write exactly two bullet lines:
-          - EN: ...
-          - KO: ...
-        - Under ## 비교, write exactly one bullet line: "- ..."
-        - Separate each section with one blank line.
-        - Do not use bold, numbering, extra headings, code blocks, or paragraphs.
-        - Keep each bullet readable at a glance. Avoid semicolons, chained clauses, and filler.
-        - In 비교, prefer similar/confusable words or antonyms only when actually useful. If not useful, write "- 없음".
+        \(rules)
         """
     }
 
-    static func repair(for word: WordRecord, invalidOutput: String) -> String {
+    static func repair(for word: WordRecord, invalidOutput: String, rejection: MemoryAidRejection) -> String {
         """
-        The previous answer did not follow the required format or quality rules.
+        Your previous memory aid was rejected: \(rejection.instruction)
 
-        Word: \(word.term)
-        Meanings: \(word.activeMeanings.map(\.text).joined(separator: ", "))
+        \(subject(of: word))
 
-        Invalid answer:
+        Rejected answer:
         \(invalidOutput)
 
-        Rewrite from scratch.
-        Requirements:
-        - Output in Korean Markdown only.
-        - Use all five headings exactly once and in this order:
-          ## 한줄 기억
-          ## 형태/어원
-          ## 연상 포인트
-          ## 예문
-          ## 비교
-        - Do not invent uncertain etymology or comparisons.
-        - Use this exact line structure:
-          ## 한줄 기억
-          - ...
+        Rewrite it from scratch.
 
-          ## 형태/어원
-          - ...
-
-          ## 연상 포인트
-          - ...
-
-          ## 예문
-          - EN: ...
-          - KO: ...
-
-          ## 비교
-          - ...
-        - No extra text before, after, or between sections except one blank line.
-        - Replace placeholders or overly short bullets with concrete memorization help tied to the word and meaning.
+        \(rules)
         """
+    }
+
+    private static func subject(of word: WordRecord) -> String {
+        """
+        Word: \(word.term)
+        Meanings: \(word.activeMeanings.map(\.text).joined(separator: ", "))
+        """
+    }
+
+    /// The content policy of `.claude/rules/memory-aid.md`, shared by the first
+    /// request and every repair so the two can never disagree.
+    private static let rules = """
+        Content rules, most important first:
+        1. Accuracy. State only what you are sure of. A wrong origin or meaning is worse than none.
+        2. Cover the given meanings only. When they share one core image, put that image in 한줄 기억 so the learner can derive each meaning from it.
+        3. Choose the single strategy that fits this word best, trying them in this order, and write only that section:
+           - 형태/어원: when the word splits into parts (prefix, root, suffix) that are well established and really lead to the meaning. Show the parts and their meanings.
+           - 연상 포인트: otherwise. Describe one concrete scene that shows the meaning. Use a Korean sound cue only when it is close to the real pronunciation and leads to the meaning.
+        4. 예문: one short, natural exam-level sentence per clearly different meaning, at most three. Each sentence must contain the word itself, in its given or a regularly inflected form, and make the meaning clear from context. The Korean line translates that sentence.
+        5. 비교: only when learners really mix this word up with another one (similar spelling or meaning). Name that one word and the point that tells them apart. Otherwise leave the section out.
+        6. Leave out anything generic that would also fit another word. Never write that something is uncertain; omit it.
+
+        Output format:
+        - Korean Markdown with these headings in this order, separated by one blank line:
+
+        ## 한줄 기억
+        - (one line linking the word to its meaning)
+
+        ## 형태/어원 or ## 연상 포인트
+        - (one line)
+
+        ## 예문
+        - EN: (sentence)
+        - KO: (translation)
+
+        ## 비교 (only when rule 5 applies)
+        - (one line)
+
+        - Repeat the EN and KO pair for each further example.
+        - Keep every line under 90 characters, plain, and readable at a glance. No bold, numbering, code blocks, ellipses, or text outside the sections.
+        """
+}
+
+/// Why a generated aid was not accepted, phrased for the repair prompt.
+enum MemoryAidRejection: Error, Equatable {
+    case malformed
+    case strategyCount
+    case exampleMissesHeadword
+
+    var instruction: String {
+        switch self {
+        case .malformed:
+            "it did not follow the output format, or a line was a placeholder, too short, or too long."
+        case .strategyCount:
+            "it must contain exactly one of the sections 형태/어원 and 연상 포인트."
+        case .exampleMissesHeadword:
+            "every English example must contain the word itself."
+        }
     }
 }
 
 enum MemoryAidQualityGate {
-    private static let requiredSections = [
-        "## 한줄 기억",
-        "## 형태/어원",
-        "## 연상 포인트",
-        "## 예문",
-        "## 비교"
-    ]
+    private enum Section: String, CaseIterable {
+        case hook = "## 한줄 기억"
+        case etymology = "## 형태/어원"
+        case association = "## 연상 포인트"
+        case examples = "## 예문"
+        case comparison = "## 비교"
+    }
+
+    struct Example: Equatable {
+        let english: String
+        let korean: String
+    }
 
     struct ParsedMemoryAid: Equatable {
         let hook: String
-        let etymology: String
-        let association: String
-        let exampleEnglish: String
-        let exampleKorean: String
-        let comparison: String
+        let etymology: String?
+        let association: String?
+        let examples: [Example]
+        let comparison: String?
 
         var normalizedMarkdown: String {
-            """
-            ## 한줄 기억
-            - \(hook)
-
-            ## 형태/어원
-            - \(etymology)
-
-            ## 연상 포인트
-            - \(association)
-
-            ## 예문
-            - EN: \(exampleEnglish)
-            - KO: \(exampleKorean)
-
-            ## 비교
-            - \(comparison)
-            """
+            let exampleLines = examples.flatMap { ["- EN: \($0.english)", "- KO: \($0.korean)"] }
+            let sections: [(Section, [String])] = [
+                (.hook, ["- \(hook)"]),
+                (.etymology, etymology.map { ["- \($0)"] } ?? []),
+                (.association, association.map { ["- \($0)"] } ?? []),
+                (.examples, exampleLines),
+                (.comparison, comparison.map { ["- \($0)"] } ?? [])
+            ]
+            return sections
+                .filter { !$0.1.isEmpty }
+                .map { ([$0.0.rawValue] + $0.1).joined(separator: "\n") }
+                .joined(separator: "\n\n")
         }
     }
 
-    static func validate(_ markdown: String) -> Bool {
-        parse(markdown) != nil
+    private static let maximumExampleCount = 3
+
+    /// Accepts a newly written aid for `word` as normalized Markdown. Stricter
+    /// than `parsed`, which must keep reading aids stored under older rules.
+    static func accept(_ markdown: String, for word: WordRecord) throws(MemoryAidRejection) -> String {
+        guard let aid = parsed(markdown) else { throw .malformed }
+        guard (aid.etymology == nil) != (aid.association == nil) else { throw .strategyCount }
+        guard aid.examples.allSatisfy({ MemoryAidHeadwordMatcher.contains(word.term, in: $0.english) }) else {
+            throw .exampleMissesHeadword
+        }
+        return aid.normalizedMarkdown
     }
 
-    static func normalize(_ markdown: String) -> String? {
-        parse(markdown)?.normalizedMarkdown
-    }
-
+    /// Reads any stored aid. Every section except 한줄 기억 and 예문 is optional,
+    /// so aids written with the former five fixed sections stay readable.
     static func parsed(_ markdown: String) -> ParsedMemoryAid? {
-        parse(markdown)
-    }
+        guard markdown.count <= 1_600, let sections = sectionLines(of: markdown) else { return nil }
+        guard let hook = parseSingleBullet(sections[.hook], minimumLength: 8),
+              let examples = parseExamples(sections[.examples]) else { return nil }
 
-    private static func parse(_ markdown: String) -> ParsedMemoryAid? {
-        let trimmed = markdown.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 120, trimmed.count <= 1_600 else { return nil }
-        guard requiredSections.allSatisfy(trimmed.contains) else { return nil }
-        guard requiredSections.allSatisfy({ heading in trimmed.components(separatedBy: heading).count == 2 }) else { return nil }
-
-        let blocks = trimmed
-            .components(separatedBy: "\n\n")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        guard blocks.count == requiredSections.count else { return nil }
-
-        var values: [String: [String]] = [:]
-        for (index, block) in blocks.enumerated() {
-            let lines = block
-                .components(separatedBy: .newlines)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-            guard let heading = lines.first, heading == requiredSections[index] else { return nil }
-            let contentLines = Array(lines.dropFirst())
-            guard !contentLines.isEmpty else { return nil }
-            values[heading] = contentLines
-        }
-
-        guard
-            let hook = parseSingleBullet(values["## 한줄 기억"], minimumLength: 8),
-            let etymology = parseSingleBullet(values["## 형태/어원"], minimumLength: 8),
-            let association = parseSingleBullet(values["## 연상 포인트"], minimumLength: 8),
-            let comparison = parseSingleBullet(values["## 비교"], minimumLength: 6, allowsNone: true),
-            let example = parseExample(values["## 예문"])
-        else {
-            return nil
+        var optionalValues: [Section: String] = [:]
+        for section in [Section.etymology, .association, .comparison] {
+            guard let lines = sections[section], lines != ["- 없음"] else { continue }
+            guard let value = parseSingleBullet(lines, minimumLength: section == .comparison ? 6 : 8) else { return nil }
+            optionalValues[section] = value
         }
 
         return ParsedMemoryAid(
             hook: hook,
-            etymology: etymology,
-            association: association,
-            exampleEnglish: example.english,
-            exampleKorean: example.korean,
-            comparison: comparison
+            etymology: optionalValues[.etymology],
+            association: optionalValues[.association],
+            examples: examples,
+            comparison: optionalValues[.comparison]
         )
     }
 
-    private static func parseSingleBullet(
-        _ lines: [String]?,
-        minimumLength: Int,
-        allowsNone: Bool = false
-    ) -> String? {
+    /// Splits into known sections; nil for text outside them, an unknown or
+    /// repeated heading, or headings out of order.
+    private static func sectionLines(of markdown: String) -> [Section: [String]]? {
+        var result: [Section: [String]] = [:]
+        var remainingSections = Section.allCases[...]
+        var current: Section?
+        for rawLine in markdown.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            if line.hasPrefix("#") {
+                guard let index = remainingSections.firstIndex(where: { $0.rawValue == line }) else { return nil }
+                current = remainingSections[index]
+                result[remainingSections[index]] = []
+                remainingSections = remainingSections[(index + 1)...]
+            } else {
+                guard let current else { return nil }
+                result[current, default: []].append(line)
+            }
+        }
+        return result
+    }
+
+    private static func parseSingleBullet(_ lines: [String]?, minimumLength: Int) -> String? {
         guard let lines, lines.count == 1 else { return nil }
         guard lines[0].hasPrefix("- ") else { return nil }
         let value = String(lines[0].dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isReadable(
-            value,
-            minimumLength: minimumLength,
-            maxLength: 90,
-            allowsNone: allowsNone
-        ) else { return nil }
+        guard isReadable(value, minimumLength: minimumLength, maxLength: 90) else { return nil }
         return value
     }
 
-    private static func parseExample(_ lines: [String]?) -> (english: String, korean: String)? {
-        guard let lines, lines.count == 2 else { return nil }
-        guard lines[0].hasPrefix("- EN: "), lines[1].hasPrefix("- KO: ") else { return nil }
-        let english = String(lines[0].dropFirst(6)).trimmingCharacters(in: .whitespacesAndNewlines)
-        let korean = String(lines[1].dropFirst(6)).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isReadable(english, minimumLength: 12, maxLength: 120),
-              isReadable(korean, minimumLength: 8, maxLength: 120) else { return nil }
-        return (english, korean)
+    private static func parseExamples(_ lines: [String]?) -> [Example]? {
+        guard let lines, !lines.isEmpty, lines.count.isMultiple(of: 2),
+              lines.count / 2 <= maximumExampleCount else { return nil }
+        var examples: [Example] = []
+        for index in stride(from: 0, to: lines.count, by: 2) {
+            guard lines[index].hasPrefix("- EN: "), lines[index + 1].hasPrefix("- KO: ") else { return nil }
+            let english = String(lines[index].dropFirst(6)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let korean = String(lines[index + 1].dropFirst(6)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isReadable(english, minimumLength: 12, maxLength: 120),
+                  isReadable(korean, minimumLength: 8, maxLength: 120) else { return nil }
+            examples.append(Example(english: english, korean: korean))
+        }
+        return examples
     }
 
-    private static func isReadable(
-        _ value: String,
-        minimumLength: Int,
-        maxLength: Int,
-        allowsNone: Bool = false
-    ) -> Bool {
-        if allowsNone, value == "없음" { return true }
+    private static func isReadable(_ value: String, minimumLength: Int, maxLength: Int) -> Bool {
         guard value.count >= minimumLength, value.count <= maxLength else { return false }
         guard !value.contains("\n"), !value.contains("```"), !value.contains("##") else { return false }
         let lowercased = value.lowercased()
@@ -471,6 +469,58 @@ enum MemoryAidQualityGate {
             .sorted()
             .joined(separator: "|")
         return "\(word.normalizedTerm)|\(meanings)"
+    }
+}
+
+/// Finds a headword or phrase in an example sentence, allowing regular
+/// inflection. It catches examples written for another word; it is not a
+/// morphological analyzer, so an irregular form (went) is asked for again.
+enum MemoryAidHeadwordMatcher {
+    /// Slots in phrase headwords such as "provide A with B", and the "be" of
+    /// "be accustomed to", which a sentence writes as is, was or been.
+    private static let placeholders: Set<String> = [
+        "a", "b", "be", "sb", "sth", "one", "s", "oneself", "someone", "something", "somebody"
+    ]
+
+    static func contains(_ headword: String, in sentence: String) -> Bool {
+        let sentenceWords = Set(words(in: sentence))
+        let alternatives = headword
+            .replacingOccurrences(of: #"\([^)]*\)"#, with: " ", options: .regularExpression)
+            .split(whereSeparator: { "/,;".contains($0) })
+            .map { words(in: String($0)).filter { !placeholders.contains($0) } }
+            .filter { !$0.isEmpty }
+        guard !alternatives.isEmpty else { return true }
+        return alternatives.contains { required in
+            required.allSatisfy { !regularForms(of: $0).isDisjoint(with: sentenceWords) }
+        }
+    }
+
+    private static func words(in text: String) -> [String] {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .split(whereSeparator: { !$0.isLetter })
+            .map(String.init)
+    }
+
+    /// The base itself and every regular spelling of its inflections. Unused
+    /// spellings are harmless: they are not words an example would contain.
+    private static func regularForms(of base: String) -> Set<String> {
+        var forms: Set<String> = [base]
+        func add(_ stem: some StringProtocol, _ endings: [String]) {
+            forms.formUnion(endings.map { stem + $0 })
+        }
+        add(base, ["s", "es", "ed", "ing", "er", "est"])
+        if base.hasSuffix("e") {
+            add(base, ["d", "r", "st"])
+            add(base.dropLast(), ["ing"])
+        }
+        if base.hasSuffix("ie") { add(base.dropLast(2), ["ying"]) }
+        if base.hasSuffix("y") { add(base.dropLast(), ["ies", "ied", "ier", "iest"]) }
+        if base.hasSuffix("is") { add(base.dropLast(2), ["es"]) }
+        if base.hasSuffix("c") { add(base, ["ked", "king"]) }
+        if let last = base.last, !"aeiouwxy".contains(last) {
+            add(base + String(last), ["es", "ed", "ing", "er", "est"])
+        }
+        return forms
     }
 }
 
@@ -568,6 +618,28 @@ final class MemoryAidService {
         }
     }
 
+    /// The newest readable aid stored for the word's current meanings, whatever
+    /// model or prompt version wrote it, shown until a replacement exists (#72).
+    func storedAid(for word: WordRecord) throws -> WordMemoryAid? {
+        let wordID = word.id
+        let signature = MemoryAidQualityGate.contentSignature(for: word)
+        let descriptor = FetchDescriptor<MemoryAidCacheRecord>(
+            predicate: #Predicate {
+                $0.wordID == wordID && $0.contentSignature == signature && $0.deletedAt == nil
+            },
+            sortBy: [SortDescriptor(\.generatedAt, order: .reverse)]
+        )
+        guard let cache = try context.fetch(descriptor).first(where: {
+            MemoryAidQualityGate.parsed($0.markdown) != nil
+        }) else { return nil }
+        return WordMemoryAid(
+            markdown: cache.markdown,
+            generatedAt: cache.generatedAt,
+            source: .cached,
+            model: MemoryAidModel.resolve(storedRawValue: cache.modelRaw)
+        )
+    }
+
     private func requestValidatedMarkdown(
         using apiKey: String,
         model: MemoryAidModel,
@@ -594,17 +666,14 @@ final class MemoryAidService {
                 onProgress: onProgress
             )
             onProgress?(.validating(attempt: attempt))
-            if let normalized = MemoryAidQualityGate.normalize(output) {
-                return normalized
+            do throws(MemoryAidRejection) {
+                return try MemoryAidQualityGate.accept(output, for: word)
+            } catch {
+                lastOutput = output
+                guard clock.now < deadline else { break }
+                onProgress?(.improvingQuality(attempt: attempt))
+                promptQueue.append(MemoryAidPromptBuilder.repair(for: word, invalidOutput: output, rejection: error))
             }
-            lastOutput = output
-
-            guard clock.now < deadline else {
-                break
-            }
-
-            onProgress?(.improvingQuality(attempt: attempt))
-            promptQueue.append(MemoryAidPromptBuilder.repair(for: word, invalidOutput: lastOutput))
         }
 
         if lastOutput.isEmpty {

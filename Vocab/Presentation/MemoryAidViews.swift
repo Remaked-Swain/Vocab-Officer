@@ -79,13 +79,14 @@ private struct WordMemoryAidSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if shouldShowProgress, let progressStage {
                         MemoryAidGenerationProgressView(stage: progressStage, elapsedSeconds: elapsedSeconds)
-                    } else if let parsedAid {
+                    }
+                    if let parsedAid {
                         MemoryAidContentView(aid: parsedAid)
                     } else if let renderedMarkdown {
                         Text(renderedMarkdown)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
+                    } else if !shouldShowProgress {
                         ContentUnavailableView(
                             "아직 생성된 암기 도움이 없습니다",
                             systemImage: "sparkles.rectangle.stack"
@@ -113,6 +114,8 @@ private struct WordMemoryAidSheet: View {
         .frame(minWidth: 560, minHeight: 520)
         .task {
             if result == nil, !isLoading {
+                // Kept on screen if replacing an aid from older rules fails.
+                result = try? MemoryAidService(context: context).storedAid(for: word)
                 await generate(forceRefresh: false)
             }
         }
@@ -245,14 +248,20 @@ private struct MemoryAidContentView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             MemoryAidSectionCard(title: "한줄 기억", content: aid.hook, accent: .blue)
-            MemoryAidSectionCard(title: "형태/어원", content: aid.etymology, accent: .orange)
-            MemoryAidSectionCard(title: "연상 포인트", content: aid.association, accent: .purple)
+            if let etymology = aid.etymology {
+                MemoryAidSectionCard(title: "형태/어원", content: etymology, accent: .orange)
+            }
+            if let association = aid.association {
+                MemoryAidSectionCard(title: "연상 포인트", content: association, accent: .purple)
+            }
             MemoryAidSectionCard(
                 title: "예문",
-                content: "EN: \(aid.exampleEnglish)\nKO: \(aid.exampleKorean)",
+                content: aid.examples.map { "EN: \($0.english)\nKO: \($0.korean)" }.joined(separator: "\n\n"),
                 accent: .green
             )
-            MemoryAidSectionCard(title: "비교", content: aid.comparison, accent: .pink)
+            if let comparison = aid.comparison {
+                MemoryAidSectionCard(title: "비교", content: comparison, accent: .pink)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

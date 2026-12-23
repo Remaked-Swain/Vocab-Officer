@@ -1,3 +1,4 @@
+import SwiftData
 import XCTest
 @testable import Vocab
 
@@ -87,17 +88,155 @@ final class MemoryAidServiceTests: XCTestCase {
 
         let prompt = MemoryAidPromptBuilder.build(for: word)
 
-        XCTAssertEqual(MemoryAidPromptBuilder.version, 4)
+        XCTAssertEqual(MemoryAidPromptBuilder.version, 5)
         XCTAssertTrue(prompt.contains("Word: derive"))
         XCTAssertTrue(prompt.contains("Meanings: 끌어내다"))
         XCTAssertTrue(prompt.contains("## 한줄 기억"))
         XCTAssertTrue(prompt.contains("## 비교"))
-        XCTAssertTrue(prompt.contains("specific to this word"))
-        XCTAssertTrue(prompt.contains("English example must use"))
+        XCTAssertTrue(prompt.contains("must contain the word itself"))
     }
 
-    func testQualityGateAcceptsRequiredSectionTemplate() {
+    func testRepairPromptStatesWhyTheAnswerWasRejectedAndRepeatsTheRules() {
+        let prompt = MemoryAidPromptBuilder.repair(
+            for: WordRecord(term: "derive"),
+            invalidOutput: "bad answer",
+            rejection: .exampleMissesHeadword
+        )
+
+        XCTAssertTrue(prompt.contains(MemoryAidRejection.exampleMissesHeadword.instruction))
+        XCTAssertTrue(prompt.contains("bad answer"))
+        XCTAssertTrue(prompt.contains("must contain the word itself"))
+    }
+
+    func testQualityGateAcceptsOneStrategyAndOneExamplePerMeaning() throws {
         let markdown = """
+        ## 한줄 기억
+        - 흩어진 재료를 한데 모아 틀을 세우는 그림
+
+        ## 형태/어원
+        - con(함께) + struct(쌓다) → 함께 쌓아 올리다
+
+        ## 예문
+        - EN: They constructed a bridge last year.
+        - KO: 그들은 작년에 다리를 건설했다.
+        - EN: She is constructing a new theory.
+        - KO: 그녀는 새로운 이론을 구성하고 있다.
+        """
+
+        XCTAssertEqual(try MemoryAidQualityGate.accept(markdown, for: WordRecord(term: "construct")), markdown)
+    }
+
+    func testQualityGateRejectsNewAidWithoutExactlyOneStrategy() {
+        let word = WordRecord(term: "derive")
+        let withoutStrategy = """
+        ## 한줄 기억
+        - 근원에서 결과를 끌어내는 그림
+
+        ## 예문
+        - EN: I derive energy from study.
+        - KO: 나는 공부에서 힘을 얻는다.
+        """
+
+        XCTAssertThrowsError(try MemoryAidQualityGate.accept(withoutStrategy, for: word)) {
+            XCTAssertEqual($0 as? MemoryAidRejection, .strategyCount)
+        }
+        XCTAssertThrowsError(try MemoryAidQualityGate.accept(Self.fiveSectionAid, for: word)) {
+            XCTAssertEqual($0 as? MemoryAidRejection, .strategyCount)
+        }
+    }
+
+    func testQualityGateRejectsExampleWithoutTheHeadword() {
+        let markdown = """
+        ## 한줄 기억
+        - 근원에서 결과를 끌어내는 그림
+
+        ## 연상 포인트
+        - 우물에서 두레박으로 물을 길어 올리는 장면
+
+        ## 예문
+        - EN: I get energy from study.
+        - KO: 나는 공부에서 힘을 얻는다.
+        """
+
+        XCTAssertThrowsError(try MemoryAidQualityGate.accept(markdown, for: WordRecord(term: "derive"))) {
+            XCTAssertEqual($0 as? MemoryAidRejection, .exampleMissesHeadword)
+        }
+    }
+
+    func testHeadwordMatcherAllowsRegularFormsAndPhraseSlots() {
+        let accepted = [
+            ("study", "He studies every night."),
+            ("run", "She is running late."),
+            ("make", "They are making progress."),
+            ("try", "He tries hard."),
+            ("try", "She tried again."),
+            ("use", "They are using water."),
+            ("owe", "He left owing money."),
+            ("die", "The plant is dying."),
+            ("go through", "She is going through a hard time."),
+            ("do without", "He does without sugar."),
+            ("panic", "The crowd panicked."),
+            ("easy", "This is the easiest way."),
+            ("be accustomed to", "She is accustomed to noise."),
+            ("analysis", "Both analyses agree."),
+            ("provide A with B", "The city provides residents with water."),
+            ("take ~ for granted", "We took nothing; never take water for granted."),
+            ("derive (from)", "The word derives its force here."),
+            ("grey/gray", "The sky turned gray."),
+            ("cliché", "That line is a cliche.")
+        ]
+        for (headword, sentence) in accepted {
+            XCTAssertTrue(MemoryAidHeadwordMatcher.contains(headword, in: sentence), headword)
+        }
+        let rejected = [
+            ("derive", "I get energy from study."),
+            ("cat", "This category is new."),
+            ("take off", "Please take your seat."),
+            ("content", "The contest ended early."),
+            ("principle", "The principal spoke first."),
+            ("ox", "The oxygen ran out.")
+        ]
+        for (headword, sentence) in rejected {
+            XCTAssertFalse(MemoryAidHeadwordMatcher.contains(headword, in: sentence), headword)
+        }
+    }
+
+    func testStoredFiveSectionAidStaysReadable() throws {
+        let aid = try XCTUnwrap(MemoryAidQualityGate.parsed(Self.fiveSectionAid))
+
+        XCTAssertNotNil(aid.etymology)
+        XCTAssertNotNil(aid.association)
+        XCTAssertEqual(aid.examples.count, 1)
+        XCTAssertNil(aid.comparison, "없음 is not worth a section")
+    }
+
+    @MainActor
+    func testStoredAidReturnsTheNewestReadableAidOfCurrentMeaningsFromAnyVersion() throws {
+        let context = ModelContext(try VocabModelContainerFactory.makeInMemoryContainer())
+        let word = WordRecord(term: "derive")
+        context.insert(word)
+        let signature = MemoryAidQualityGate.contentSignature(for: word)
+        func insertAid(signature: String, markdown: String, age: TimeInterval) {
+            context.insert(MemoryAidCacheRecord(
+                wordID: word.id, modelRaw: MemoryAidModel.gemini38Flash.rawValue, promptVersion: 4,
+                contentSignature: signature, markdown: markdown, generatedAt: .now.addingTimeInterval(-age)
+            ))
+        }
+        let service = MemoryAidService(context: context)
+        XCTAssertNil(try service.storedAid(for: word))
+
+        insertAid(signature: signature, markdown: Self.fiveSectionAid, age: 300)
+        insertAid(signature: signature, markdown: "unreadable", age: 200)
+        insertAid(signature: "other meanings", markdown: Self.fiveSectionAid, age: 100)
+
+        let stored = try XCTUnwrap(try service.storedAid(for: word))
+        XCTAssertEqual(stored.markdown, Self.fiveSectionAid)
+        XCTAssertEqual(stored.generatedAt.timeIntervalSinceNow, -300, accuracy: 5)
+        XCTAssertEqual(stored.model, .gemini38Flash)
+    }
+
+    /// Written under prompt version 4, which always filled five sections.
+    private static let fiveSectionAid = """
         ## 한줄 기억
         - derive는 안에서 밖으로 뜻을 끌어내는 느낌
 
@@ -112,14 +251,22 @@ final class MemoryAidServiceTests: XCTestCase {
         - KO: 공부에서 힘을 얻는다.
 
         ## 비교
-        - drive와 헷갈리지 말기
+        - 없음
         """
 
-        XCTAssertTrue(MemoryAidQualityGate.validate(markdown))
+    func testQualityGateRejectsMissingSections() {
+        XCTAssertNil(MemoryAidQualityGate.parsed("## 한줄 기억\n하나만 있음"))
     }
 
-    func testQualityGateRejectsMissingSections() {
-        XCTAssertFalse(MemoryAidQualityGate.validate("## 한줄 기억\n하나만 있음"))
+    func testQualityGateRejectsUnknownRepeatedOrMisorderedHeadings() {
+        let hook = "## 한줄 기억\n- 근원에서 결과를 끌어내는 그림"
+        let example = "## 예문\n- EN: I derive energy from study.\n- KO: 나는 공부에서 힘을 얻는다."
+
+        XCTAssertNotNil(MemoryAidQualityGate.parsed("\(hook)\n\n\(example)"))
+        XCTAssertNil(MemoryAidQualityGate.parsed("\(example)\n\n\(hook)"))
+        XCTAssertNil(MemoryAidQualityGate.parsed("\(hook)\n\n\(hook)\n\n\(example)"))
+        XCTAssertNil(MemoryAidQualityGate.parsed("\(hook)\n\n## 기타\n- 알 수 없는 구역\n\n\(example)"))
+        XCTAssertNil(MemoryAidQualityGate.parsed("설명입니다\n\n\(hook)\n\n\(example)"))
     }
 
     func testQualityGateRejectsUnreadableStructure() {
@@ -142,7 +289,7 @@ final class MemoryAidServiceTests: XCTestCase {
         - drive와 헷갈리지 말기
         """
 
-        XCTAssertFalse(MemoryAidQualityGate.validate(markdown))
+        XCTAssertNil(MemoryAidQualityGate.parsed(markdown))
     }
 
     func testQualityGateRejectsPlaceholderContent() {
@@ -164,7 +311,7 @@ final class MemoryAidServiceTests: XCTestCase {
         - ...
         """
 
-        XCTAssertFalse(MemoryAidQualityGate.validate(markdown))
+        XCTAssertNil(MemoryAidQualityGate.parsed(markdown))
     }
 
     func testQualityGateRejectsOverlyShortContent() {
@@ -186,7 +333,7 @@ final class MemoryAidServiceTests: XCTestCase {
         - 없음
         """
 
-        XCTAssertFalse(MemoryAidQualityGate.validate(markdown))
+        XCTAssertNil(MemoryAidQualityGate.parsed(markdown))
     }
 
     func testQualityGateNormalizesValidOutput() {
@@ -208,7 +355,7 @@ final class MemoryAidServiceTests: XCTestCase {
         - drive와 헷갈리지 말기
         """
 
-        let normalized = MemoryAidQualityGate.normalize(markdown)
+        let normalized = MemoryAidQualityGate.parsed(markdown)?.normalizedMarkdown
 
         XCTAssertEqual(
             normalized,
