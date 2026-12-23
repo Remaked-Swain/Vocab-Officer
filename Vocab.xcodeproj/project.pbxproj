@@ -32,6 +32,7 @@
 		D00000000000000000000003 /* Vocab/Application/VocabLibraryReadModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000013 /* Vocab/Application/VocabLibraryReadModel.swift */; };
 		D00000000000000000000051 /* Vocab/Application/MemoryAidContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000061 /* Vocab/Application/MemoryAidContent.swift */; };
 		D00000000000000000000052 /* Vocab/Presentation/Shared/MemoryAidContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000062 /* Vocab/Presentation/Shared/MemoryAidContentView.swift */; };
+		D00000000000000000000054 /* Vocab/Presentation/Shared/ReviewCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000064 /* Vocab/Presentation/Shared/ReviewCards.swift */; };
 		D00000000000000000000053 /* Presentation/VocabIOSMemoryAidViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000063 /* Presentation/VocabIOSMemoryAidViews.swift */; };
 		D00000000000000000000004 /* Vocab/Application/WordLibrarySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000014 /* Vocab/Application/WordLibrarySearch.swift */; };
 		D00000000000000000000005 /* Vocab/App/VocabStoreChangeMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000015 /* Vocab/App/VocabStoreChangeMonitor.swift */; };
@@ -93,6 +94,7 @@
 		D00000000000000000000012 /* Vocab/Presentation/Shared/TestSessionComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vocab/Presentation/Shared/TestSessionComponents.swift; sourceTree = "<group>"; };
 		D00000000000000000000061 /* Vocab/Application/MemoryAidContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vocab/Application/MemoryAidContent.swift; sourceTree = "<group>"; };
 		D00000000000000000000062 /* Vocab/Presentation/Shared/MemoryAidContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vocab/Presentation/Shared/MemoryAidContentView.swift; sourceTree = "<group>"; };
+		D00000000000000000000064 /* Vocab/Presentation/Shared/ReviewCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vocab/Presentation/Shared/ReviewCards.swift; sourceTree = "<group>"; };
 		D00000000000000000000063 /* Presentation/VocabIOSMemoryAidViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Presentation/VocabIOSMemoryAidViews.swift; sourceTree = "<group>"; };
 		D00000000000000000000013 /* Vocab/Application/VocabLibraryReadModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vocab/Application/VocabLibraryReadModel.swift; sourceTree = "<group>"; };
 		D00000000000000000000014 /* Vocab/Application/WordLibrarySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Vocab/Application/WordLibrarySearch.swift; sourceTree = "<group>"; };
@@ -202,6 +204,7 @@
 				D00000000000000000000013 /* Vocab/Application/VocabLibraryReadModel.swift */,
 				D00000000000000000000061 /* Vocab/Application/MemoryAidContent.swift */,
 				D00000000000000000000062 /* Vocab/Presentation/Shared/MemoryAidContentView.swift */,
+				D00000000000000000000064 /* Vocab/Presentation/Shared/ReviewCards.swift */,
 				D00000000000000000000014 /* Vocab/Application/WordLibrarySearch.swift */,
 				D00000000000000000000015 /* Vocab/App/VocabStoreChangeMonitor.swift */,
 				D00000000000000000000016 /* Vocab/Application/VocabImportHistory.swift */,
@@ -402,6 +405,7 @@
 				D00000000000000000000003 /* Vocab/Application/VocabLibraryReadModel.swift in Sources */,
 				D00000000000000000000051 /* Vocab/Application/MemoryAidContent.swift in Sources */,
 				D00000000000000000000052 /* Vocab/Presentation/Shared/MemoryAidContentView.swift in Sources */,
+				D00000000000000000000054 /* Vocab/Presentation/Shared/ReviewCards.swift in Sources */,
 				D00000000000000000000053 /* Presentation/VocabIOSMemoryAidViews.swift in Sources */,
 				D00000000000000000000004 /* Vocab/Application/WordLibrarySearch.swift in Sources */,
 				D00000000000000000000005 /* Vocab/App/VocabStoreChangeMonitor.swift in Sources */,

@@ -137,7 +137,7 @@ final class MemoryAidTransferTests: XCTestCase {
             from: file([aid(word, meanings: ["끌어내다"])]), into: container, syncMode: .localOnly
         )
 
-        let candidates = try await VocabLibraryReadModel.reviewCandidates(in: container)
+        let candidates = try await VocabLibraryReadModel.reviewCandidates(in: container).flatMap(\.words)
         XCTAssertEqual(candidates.map(\.hasMemoryAid), [false, true])
         let waiting = try await MemoryAidReader.aid(for: candidates[0], in: container)
         XCTAssertNil(waiting)

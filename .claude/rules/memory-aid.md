@@ -53,7 +53,7 @@ states them for a model; change both together and bump the prompt version.
 
 - The Mac writes aids; the iPhone only reads the synced ones
   (`MemoryAidReader`), with no key and no request. Its button on a flip card
-  appears on the meaning side only.
+  or review card appears only while the meaning is shown.
 - `MemoryAidTransfer` (Mac only) exports words without a current aid, review
   words first by review order, and imports finished aids. The request file
   holds only identifier, word, meanings and review priority; never add

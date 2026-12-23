@@ -664,32 +664,30 @@ private struct VocabIOSStudyDayDetailView: View {
 private struct VocabIOSReviewListView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.vocabStoreRevision) private var storeRevision
-    @State private var loadedCandidates: [WordSummary]?
+    @State private var loadedGroups: [ReviewPriorityGroup]?
     @State private var loadError: String?
 
     var body: some View {
         // Same candidates and order as the Mac review page, rebuilt per store
         // change off the main actor.
-        let candidates = loadedCandidates ?? []
+        let groups = loadedGroups ?? []
         ScrollView {
             if let loadError {
                 Label(loadError, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)
                     .padding(.horizontal, 16)
             }
-            LazyVGrid(columns: VocabMetrics.cardGridColumns, spacing: VocabMetrics.cardGridSpacing) {
-                ForEach(candidates) { word in
-                    ReviewWordCard(word: word) {
-                        VocabIOSMemoryAidButton(word: word)
-                    }
+            if !groups.isEmpty {
+                ReviewCardGrid(groups: groups) { word in
+                    VocabIOSMemoryAidButton(word: word)
                 }
+                .padding(16)
             }
-            .padding(16)
         }
         .overlay {
-            if loadedCandidates == nil {
+            if loadedGroups == nil {
                 PageLoadingView()
-            } else if candidates.isEmpty {
+            } else if groups.isEmpty {
                 ContentUnavailableView(
                     "우선 복습할 단어가 없습니다",
                     systemImage: "checkmark.circle",
@@ -698,15 +696,15 @@ private struct VocabIOSReviewListView: View {
             }
         }
         .task(id: storeRevision) {
-            guard await PageReloadPolicy.shouldLoad(hasSnapshot: loadedCandidates != nil) else { return }
+            guard await PageReloadPolicy.shouldLoad(hasSnapshot: loadedGroups != nil) else { return }
             do {
                 let loaded = try await VocabLibraryReadModel.reviewCandidates(in: context.container)
                 guard !Task.isCancelled else { return }
-                loadedCandidates = loaded
+                loadedGroups = loaded
                 loadError = nil
             } catch {
                 guard !Task.isCancelled else { return }
-                loadedCandidates = loadedCandidates ?? []
+                loadedGroups = loadedGroups ?? []
                 loadError = error.localizedDescription
             }
         }

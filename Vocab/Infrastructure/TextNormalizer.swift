@@ -44,5 +44,14 @@ struct SeoulCalendar {
     static func daysAgo(_ count: Int, from date: Date) -> Date {
         calendar.date(byAdding: .day, value: -count, to: date) ?? date
     }
+
+    /// Midnights in Asia/Seoul between two moments; 0 on the same day.
+    static func dayCount(from start: Date, to end: Date) -> Int {
+        calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: start),
+            to: calendar.startOfDay(for: end)
+        ).day ?? 0
+    }
 }
 

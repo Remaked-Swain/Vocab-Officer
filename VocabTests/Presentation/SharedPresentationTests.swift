@@ -58,6 +58,48 @@ final class SharedPresentationTests: XCTestCase {
         }
     }
 
+    func testReviewMeaningsStartHiddenAndRevealOneOrAll() {
+        let (first, second, later) = (UUID(), UUID(), UUID())
+        var reveal = MeaningRevealState()
+        XCTAssertFalse(reveal.isRevealed(first))
+
+        reveal.toggle(first)
+        XCTAssertTrue(reveal.isRevealed(first))
+        XCTAssertFalse(reveal.isRevealed(second))
+
+        // "All" covers cards opened before it and cards that arrive after it.
+        reveal.setAll(revealed: true)
+        XCTAssertTrue([first, second, later].allSatisfy(reveal.isRevealed))
+        reveal.toggle(second)
+        XCTAssertFalse(reveal.isRevealed(second))
+        XCTAssertTrue(reveal.isRevealed(first))
+
+        reveal.setAll(revealed: false)
+        XCTAssertFalse([first, second, later].contains(where: reveal.isRevealed))
+    }
+
+    func testReviewReasonCountsSeoulDaysSinceTheLastMiss() throws {
+        let formatter = ISO8601DateFormatter()
+        // 00:30 on 23 December in Seoul.
+        let now = try XCTUnwrap(formatter.date(from: "2026-12-22T15:30:00Z"))
+        func reason(_ wrongAt: String?, failures: Int) throws -> String? {
+            let state = ReviewStateRecord()
+            state.failureCheck = failures
+            state.latestWrongAt = try wrongAt.map { try XCTUnwrap(formatter.date(from: $0)) }
+            let word = WordRecord(term: "apple")
+            word.reviewState = state
+            return WordSummary(word).reviewReasonText(now: now)
+        }
+
+        XCTAssertEqual(try reason("2026-12-22T15:10:00Z", failures: 1), "오늘 틀림 · 실패 1회")
+        // 40 minutes earlier, but the previous day in Seoul.
+        XCTAssertEqual(try reason("2026-12-22T14:50:00Z", failures: 1), "어제 틀림 · 실패 1회")
+        XCTAssertEqual(try reason("2026-12-21T03:00:00Z", failures: 2), "2일 전 틀림 · 실패 2회")
+        XCTAssertEqual(try reason("2026-12-24T03:00:00Z", failures: 0), "오늘 틀림")
+        XCTAssertEqual(try reason(nil, failures: 3), "실패 3회")
+        XCTAssertNil(try reason(nil, failures: 0))
+    }
+
     func testJudgementOrderCoversEveryResultWithDistinctKoreanTitles() {
         XCTAssertEqual(FinalResult.judgementOrder, [.correct, .incorrect, .unknown])
         XCTAssertEqual(FinalResult.judgementOrder.map(\.title), ["정답", "오답", "모름"])

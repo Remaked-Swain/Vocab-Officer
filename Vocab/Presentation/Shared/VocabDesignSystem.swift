@@ -201,50 +201,6 @@ extension WordSummary {
     }
 }
 
-/// A static review card. Meanings are never truncated (learning policy).
-struct ReviewWordCard<Accessory: View>: View {
-    let word: WordSummary
-    /// A short status line under the badges.
-    var footnote: String?
-    @ViewBuilder var accessory: () -> Accessory
-
-    var body: some View {
-        let meanings = word.meaningsText
-        let failureCheck = word.failureCheck
-        let activePriority = word.activePriority
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 10) {
-                Text(word.term)
-                    .font(.title3.weight(.semibold))
-                Spacer(minLength: 0)
-                accessory()
-            }
-            Text(meanings)
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) {
-                StatusBadge(title: "복습 우선도 \(activePriority)", systemImage: "arrow.clockwise", tint: .accentColor)
-                StatusBadge(title: "실패 체크 \(failureCheck)", systemImage: "exclamationmark.circle", tint: .orange)
-            }
-            if let footnote {
-                Text(footnote)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(18)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: VocabMetrics.cardCornerRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: VocabMetrics.cardCornerRadius, style: .continuous)
-                .stroke(Color.secondary.opacity(0.20), lineWidth: 1)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("원문 \(word.term), 의미 \(meanings), 복습 우선도 \(activePriority), 실패 체크 \(failureCheck)")
-    }
-}
-
 extension EnvironmentValues {
     /// Bumped by the root view on every save or import into the store, so pages
     /// that render prepared snapshots know when to rebuild them.
