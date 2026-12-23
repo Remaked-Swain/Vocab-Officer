@@ -207,19 +207,19 @@ private final class WordPronouncer {
 struct ReviewView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.vocabStoreRevision) private var storeRevision
-    @State private var loadedCandidates: [WordSummary]?
+    @State private var loadedGroups: [ReviewPriorityGroup]?
     @State private var loadError: String?
 
     var body: some View {
-        let candidates = loadedCandidates ?? []
+        let groups = loadedGroups ?? []
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .firstTextBaseline) {
-                Text("복습 우선도가 높은 단어부터 보여 줍니다. 테스트의 복습·혼합 모드가 이 단어들을 먼저 출제합니다.")
+                Text("우선순위가 높은 단어부터 보여 줍니다. 테스트의 복습·혼합 모드가 이 단어들을 먼저 출제합니다.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Spacer()
-                if !candidates.isEmpty {
-                    Text("\(candidates.count)단어")
+                if !groups.isEmpty {
+                    Text("\(groups.reduce(0) { $0 + $1.words.count })단어")
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -230,9 +230,9 @@ struct ReviewView: View {
                 ])
                 .accessibilityLabel("복습 상태 안내")
             }
-            if loadedCandidates == nil {
+            if loadedGroups == nil {
                 PageLoadingView()
-            } else if candidates.isEmpty {
+            } else if groups.isEmpty {
                 ContentUnavailableView(
                     "우선 복습할 단어가 없습니다",
                     systemImage: "checkmark.circle",
@@ -240,13 +240,10 @@ struct ReviewView: View {
                 )
             } else {
                 ScrollView {
-                    LazyVGrid(columns: VocabMetrics.cardGridColumns, spacing: VocabMetrics.cardGridSpacing) {
-                        ForEach(candidates) { word in
-                            ReviewWordCard(word: word, footnote: word.memoryAidStatusText) {
-                                WordMemoryAidButton(word: word)
-                            }
-                        }
+                    ReviewCardGrid(groups: groups, footnote: \.memoryAidStatusText) { word in
+                        WordMemoryAidButton(word: word)
                     }
+                    .padding(.horizontal, 2)
                     .padding(.vertical, 4)
                 }
             }
@@ -255,15 +252,15 @@ struct ReviewView: View {
         // Ordering reads mutable review fields, which change only on save, so the
         // list is rebuilt per store change off the main actor.
         .task(id: storeRevision) {
-            guard await PageReloadPolicy.shouldLoad(hasSnapshot: loadedCandidates != nil) else { return }
+            guard await PageReloadPolicy.shouldLoad(hasSnapshot: loadedGroups != nil) else { return }
             do {
                 let loaded = try await VocabLibraryReadModel.reviewCandidates(in: context.container)
                 guard !Task.isCancelled else { return }
-                loadedCandidates = loaded
+                loadedGroups = loaded
                 loadError = nil
             } catch {
                 guard !Task.isCancelled else { return }
-                loadedCandidates = loadedCandidates ?? []
+                loadedGroups = loadedGroups ?? []
                 loadError = error.localizedDescription
             }
         }

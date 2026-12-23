@@ -155,9 +155,16 @@ paths:
   Inputs come from bounded fetches (`IntakeScheduleReadModel.swift`, kept
   out of the iOS target list).
 - Learning cards group by registration day and toggle headword/meanings
-  without changing progress. Review grid cards are static, adaptive
-  (min 210 pt, 16 pt spacing), never truncate meanings, and carry
-  accessibility labels.
+  without changing progress. Both card grids are adaptive (min 210 pt,
+  16 pt spacing) and carry accessibility labels.
+- Review cards (`ReviewCardGrid`, user decisions, #74) ask for recall first:
+  meanings start hidden, a tap shows or hides one card's, and "뜻 모두 보기"
+  covers all of them. This is display state only (`MeaningRevealState`): it
+  never records progress and is not stored. Shown meanings are never
+  truncated, the memory aid button appears only beside a shown meaning, and
+  cards in one row share the row's height. Priority shows as sections
+  (`ReviewPriorityGroup`: 3 and above, 2, 1) and "2일 전 틀림 · 실패 2회"
+  in Seoul days, never as badges.
 
 ## Shared Presentation
 

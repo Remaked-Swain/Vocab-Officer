@@ -13,6 +13,7 @@ struct WordSummary: Identifiable, Hashable, Sendable {
     let activePriority: Int
     let failureCheck: Int
     let lastPresentedAt: Date?
+    let lastWrongAt: Date?
     /// Set by `MemoryAidIndex`; false on pages that do not show memory aids.
     var hasMemoryAid = false
 
@@ -38,7 +39,8 @@ extension WordSummary {
             createdAt: word.createdAt,
             activePriority: reviewState?.activePriority ?? 0,
             failureCheck: reviewState?.failureCheck ?? 0,
-            lastPresentedAt: reviewState?.lastPresentedAt
+            lastPresentedAt: reviewState?.lastPresentedAt,
+            lastWrongAt: reviewState?.latestWrongAt
         )
     }
 }
@@ -115,6 +117,38 @@ enum ReviewCandidateList {
     }
 }
 
+/// Review candidates of one priority tier, in `ReviewCandidateList` order.
+/// Built once per library change so revealing a card never regroups the list.
+struct ReviewPriorityGroup: Identifiable, Hashable, Sendable {
+    enum Tier: CaseIterable, Sendable {
+        case high
+        case medium
+        case low
+
+        /// `ReviewPriorityPolicy` stops at 3; older records may hold more.
+        init(activePriority: Int) {
+            switch activePriority {
+            case 3...: self = .high
+            case 2: self = .medium
+            default: self = .low
+            }
+        }
+    }
+
+    let tier: Tier
+    let words: [WordSummary]
+
+    var id: Tier { tier }
+
+    /// Tiers from high to low, leaving out empty ones.
+    static func groups(from words: [WordSummary]) -> [ReviewPriorityGroup] {
+        let wordsByTier = Dictionary(grouping: words) { Tier(activePriority: $0.activePriority) }
+        return Tier.allCases.compactMap { tier in
+            wordsByTier[tier].map { ReviewPriorityGroup(tier: tier, words: $0) }
+        }
+    }
+}
+
 struct StudyCardsSnapshot: Sendable {
     let groups: [RegistrationDayGroup]
     let wordCount: Int
@@ -159,7 +193,7 @@ enum VocabLibraryReadModel {
     }
 
     @concurrent
-    static func reviewCandidates(in container: ModelContainer) async throws -> [WordSummary] {
+    static func reviewCandidates(in container: ModelContainer) async throws -> [ReviewPriorityGroup] {
         let context = ModelContext(container)
         // Fetching the words, not their review states, lets meanings and review
         // state arrive in batched prefetches instead of one fault per candidate.
@@ -169,8 +203,9 @@ enum VocabLibraryReadModel {
             }
         )
         descriptor.relationshipKeyPathsForPrefetching = [\.meanings, \.reviewState]
-        return try MemoryAidIndex(context: context)
+        let words = try MemoryAidIndex(context: context)
             .marking(ReviewCandidateList.words(from: context.fetch(descriptor)))
+        return ReviewPriorityGroup.groups(from: words)
     }
 
     /// Resolves a library search to ordered word IDs, or `nil` for a blank query

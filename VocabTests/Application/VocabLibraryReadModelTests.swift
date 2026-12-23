@@ -61,10 +61,32 @@ final class VocabLibraryReadModelTests: XCTestCase {
         removed.deletedAt = .now
         try context.save()
 
-        let candidates = try await VocabLibraryReadModel.reviewCandidates(in: container)
+        let groups = try await VocabLibraryReadModel.reviewCandidates(in: container)
 
+        let candidates = groups.flatMap(\.words)
         XCTAssertEqual(candidates.map(\.term), ["urgent", "failing", "calm"])
         XCTAssertEqual(candidates.map(\.activePriority), [3, 1, 1])
+        // Tiers run from high to low and an empty tier is left out.
+        XCTAssertEqual(groups.map(\.tier), [.high, .low])
+        XCTAssertEqual(groups.map { $0.words.map(\.term) }, [["urgent"], ["failing", "calm"]])
+    }
+
+    func testReviewCandidatesAboveThePriorityCapStayInTheHighTier() async throws {
+        let container = try makeContainer()
+        let context = ModelContext(container)
+        makeWord("legacy", in: context).reviewState = makeState(priority: 5, failures: 0, in: context)
+        makeWord("top", in: context).reviewState = makeState(priority: 3, failures: 0, in: context)
+        let middle = makeState(priority: 2, failures: 1, in: context)
+        let wrongAt = Date(timeIntervalSince1970: 1_800_000_000)
+        middle.latestWrongAt = wrongAt
+        makeWord("middle", in: context).reviewState = middle
+        try context.save()
+
+        let groups = try await VocabLibraryReadModel.reviewCandidates(in: container)
+
+        XCTAssertEqual(groups.map(\.tier), [.high, .medium])
+        XCTAssertEqual(groups.first?.words.map(\.term), ["legacy", "top"])
+        XCTAssertEqual(groups.last?.words.map(\.lastWrongAt), [wrongAt])
     }
 
     func testLibraryPagesBrowseByHeadwordAndKeepSearchMatchOrder() async throws {
