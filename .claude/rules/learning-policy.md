@@ -82,6 +82,10 @@ paths:
   under VoiceOver or while the window/scene is inactive; Reduce Motion or
   Low Power Mode shows static text instead of the animated bar. The answer
   review pins its 검토 완료 bar the same way. (User decisions, #51.)
+- The answer review changes a judgement by tap only on iOS, so a drag that
+  starts on the control scrolls the list and never alters a result: no
+  segmented `Picker` or `Button` there. macOS keeps the segmented `Picker`.
+  (User decision, #71.)
 - A test is one unit: answers stay in memory (`PendingSessionAnswer`) until
   the end-of-test review, where every answer (misses first) can be
   corrected, then `completeSession(_:answers:date:)` saves all attempts and
