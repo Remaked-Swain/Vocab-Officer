@@ -126,6 +126,8 @@ struct WordFlipCard<Accessory: View>: View {
     let word: WordSummary
     @Binding var showsMeaning: Bool
     var height: CGFloat = 146
+    /// A short status line at the bottom of both faces.
+    var footnote: String?
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
@@ -149,7 +151,7 @@ struct WordFlipCard<Accessory: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(word.term)
-        .accessibilityValue(showsMeaning ? meanings : "영단어 앞면")
+        .accessibilityValue([showsMeaning ? meanings : "영단어 앞면", footnote].compactMap(\.self).joined(separator: ", "))
         .accessibilityHint("눌러서 카드 앞뒤를 전환합니다")
         // Actions sit beside the caption row, outside the flip button, so they
         // never overlap the headword and stay reachable on both faces.
@@ -180,21 +182,30 @@ struct WordFlipCard<Accessory: View>: View {
                         .minimumScaleFactor(0.72)
                         .foregroundStyle(.primary)
                     Spacer(minLength: 0)
+                    if let footnote {
+                        Text(footnote)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .padding(14)
             }
     }
 }
 
-extension WordFlipCard where Accessory == EmptyView {
-    init(word: WordSummary, showsMeaning: Binding<Bool>, height: CGFloat = 146) {
-        self.init(word: word, showsMeaning: showsMeaning, height: height) { EmptyView() }
+extension WordSummary {
+    /// Read-only status for the Mac, where aids are prepared, not studied.
+    var memoryAidStatusText: String {
+        hasMemoryAid ? "암기 도움 있음" : "암기 도움 수집 대기 중"
     }
 }
 
 /// A static review card. Meanings are never truncated (learning policy).
 struct ReviewWordCard<Accessory: View>: View {
     let word: WordSummary
+    /// A short status line under the badges.
+    var footnote: String?
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
@@ -216,6 +227,11 @@ struct ReviewWordCard<Accessory: View>: View {
                 StatusBadge(title: "복습 우선도 \(activePriority)", systemImage: "arrow.clockwise", tint: .accentColor)
                 StatusBadge(title: "실패 체크 \(failureCheck)", systemImage: "exclamationmark.circle", tint: .orange)
             }
+            if let footnote {
+                Text(footnote)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(18)
@@ -226,12 +242,6 @@ struct ReviewWordCard<Accessory: View>: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("원문 \(word.term), 의미 \(meanings), 복습 우선도 \(activePriority), 실패 체크 \(failureCheck)")
-    }
-}
-
-extension ReviewWordCard where Accessory == EmptyView {
-    init(word: WordSummary) {
-        self.init(word: word) { EmptyView() }
     }
 }
 

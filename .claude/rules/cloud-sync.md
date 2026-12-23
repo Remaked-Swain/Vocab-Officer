@@ -25,7 +25,8 @@ paths:
   opens `Vocab.store`; mirrored mode uses a separate `VocabMirrored.store`.
   Never open the local store directly as CloudKit-backed.
 - macOS runs in the App Sandbox (`Vocab.entitlements`: sandbox, network
-  client, user-selected read-only files, push). Its stores live in the app
+  client, user-selected read-write files for the memory-aid export of #73,
+  push). Its stores live in the app
   container; `Vocab/container-migration.plist` moves the pre-sandbox
   `Application Support/Vocab`, legacy `default.store*` and preferences in on
   the first sandboxed launch. Keep that manifest in sync with any new
@@ -105,7 +106,8 @@ paths:
   without deleting the lease.
 - iOS may write learning facts (sessions, answers, completion) only when the
   mirrored store is ready and audited. Vocabulary authoring, including
-  aliases, is Mac-only.
+  aliases, is Mac-only. Memory-aid caches stay mirrored because the iPhone
+  shows aids written on the Mac (user decision, #73).
 
 ## Reconciliation
 
@@ -188,5 +190,5 @@ warning. The probe record type must exist in the Production schema.
   appear in history as expected, and how much history CloudKit retains
   before a cursor goes stale.
 - Undecided: array fields (`successDays`, aliases, `wordIDs`) under
-  concurrent edits; whether memory-aid caches and anonymous aggregates stay
-  mirrored; in-process container rebuild vs restart on store switch.
+  concurrent edits; whether anonymous aggregates stay mirrored; in-process
+  container rebuild vs restart on store switch.

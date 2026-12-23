@@ -645,7 +645,13 @@ private struct VocabIOSStudyDayDetailView: View {
                             set: { faceStates[word.id] = $0 }
                         ),
                         height: 132
-                    )
+                    ) {
+                        // An aid explains the meaning, so it is offered only
+                        // after the learner has turned the card.
+                        if faceStates[word.id] == true {
+                            VocabIOSMemoryAidButton(word: word)
+                        }
+                    }
                 }
             }
             .padding(16)
@@ -673,7 +679,9 @@ private struct VocabIOSReviewListView: View {
             }
             LazyVGrid(columns: VocabMetrics.cardGridColumns, spacing: VocabMetrics.cardGridSpacing) {
                 ForEach(candidates) { word in
-                    ReviewWordCard(word: word)
+                    ReviewWordCard(word: word) {
+                        VocabIOSMemoryAidButton(word: word)
+                    }
                 }
             }
             .padding(16)

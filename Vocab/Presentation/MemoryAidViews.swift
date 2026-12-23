@@ -97,18 +97,9 @@ private struct WordMemoryAidSheet: View {
             }
             .frame(maxHeight: .infinity)
 
-            HStack {
-                Text("모델: \(selectedModel.displayName)")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("다시 생성") {
-                    Task { await generate(forceRefresh: true) }
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(isLoading)
-            }
+            Text("모델: \(selectedModel.displayName)")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
         .padding(28)
         .frame(minWidth: 560, minHeight: 520)
@@ -116,7 +107,7 @@ private struct WordMemoryAidSheet: View {
             if result == nil, !isLoading {
                 // Kept on screen if replacing an aid from older rules fails.
                 result = try? MemoryAidService(context: context).storedAid(for: word)
-                await generate(forceRefresh: false)
+                await generate()
             }
         }
         .task(id: shouldShowProgress) {
@@ -161,7 +152,7 @@ private struct WordMemoryAidSheet: View {
         return items
     }
 
-    private func generate(forceRefresh: Bool) async {
+    private func generate() async {
         guard !isLoading else { return }
         isLoading = true
         errorMessage = nil
@@ -178,8 +169,7 @@ private struct WordMemoryAidSheet: View {
         do {
             result = try await MemoryAidService(context: context).generate(
                 for: word,
-                model: selectedModel,
-                forceRefresh: forceRefresh
+                model: selectedModel
             ) { stage in
                 progressStage = stage
                 updateElapsedSeconds()
@@ -191,7 +181,7 @@ private struct WordMemoryAidSheet: View {
 
     private func sourceMessage(for result: WordMemoryAid) -> String {
         let prefix = result.source == .cached ? "저장된 암기 도움" : "새로 생성한 암기 도움"
-        return "\(prefix) · \(result.model.displayName) · \(result.generatedAt.formatted(date: .omitted, time: .standard))"
+        return "\(prefix) · \(result.authorName) · \(result.generatedAt.formatted(date: .omitted, time: .standard))"
     }
 
     private func updateElapsedSeconds() {
@@ -239,64 +229,5 @@ private struct MemoryAidGenerationProgressView: View {
         )
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(stage.title), 경과 \(elapsedSeconds)초, \(stage.detail)")
-    }
-}
-
-private struct MemoryAidContentView: View {
-    let aid: MemoryAidQualityGate.ParsedMemoryAid
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            MemoryAidSectionCard(title: "한줄 기억", content: aid.hook, accent: .blue)
-            if let etymology = aid.etymology {
-                MemoryAidSectionCard(title: "형태/어원", content: etymology, accent: .orange)
-            }
-            if let association = aid.association {
-                MemoryAidSectionCard(title: "연상 포인트", content: association, accent: .purple)
-            }
-            MemoryAidSectionCard(
-                title: "예문",
-                content: aid.examples.map { "EN: \($0.english)\nKO: \($0.korean)" }.joined(separator: "\n\n"),
-                accent: .green
-            )
-            if let comparison = aid.comparison {
-                MemoryAidSectionCard(title: "비교", content: comparison, accent: .pink)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct MemoryAidSectionCard: View {
-    let title: String
-    let content: String
-    let accent: Color
-
-    var bodyView: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.headline.weight(.semibold))
-                .foregroundStyle(accent)
-            Text(content)
-                .font(.body)
-                .lineSpacing(4)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(accent.opacity(0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(accent.opacity(0.18), lineWidth: 1)
-        )
-    }
-
-    var body: some View {
-        bodyView
-            .accessibilityElement(children: .combine)
     }
 }

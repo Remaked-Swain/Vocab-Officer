@@ -1,8 +1,10 @@
 ---
 paths:
-  - "Vocab/Application/MemoryAidService.swift"
-  - "Vocab/Presentation/MemoryAidViews.swift"
-  - "VocabTests/Application/MemoryAidServiceTests.swift"
+  - "Vocab/Application/MemoryAid*.swift"
+  - "Vocab/Presentation/MemoryAid*.swift"
+  - "Vocab/Presentation/Shared/MemoryAid*.swift"
+  - "VocabIOS/Presentation/VocabIOSMemoryAidViews.swift"
+  - "VocabTests/Application/MemoryAid*.swift"
 ---
 
 # Memory Aid
@@ -43,4 +45,26 @@ states them for a model; change both together and bump the prompt version.
 - Cache entries are keyed by prompt version; bump the version whenever prompt
   or gate semantics change. An older aid is then replaced on the next
   generation and stays visible until that succeeds.
+- There is no manual regeneration: an aid is replaced only because the rules
+  or the word's meanings changed, or by a file import (#73).
 - Retirement scrubs memory-aid caches and emits their tombstones.
+
+## Transfer And Reading (user decisions, #73)
+
+- The Mac writes aids; the iPhone only reads the synced ones
+  (`MemoryAidReader`), with no key and no request. Its button on a flip card
+  appears on the meaning side only.
+- `MemoryAidTransfer` (Mac only) exports words without a current aid, review
+  words first by review order, and imports finished aids. The request file
+  holds only identifier, word, meanings and review priority; never add
+  history, dates or device data. Both files stay out of Git.
+- An import checks mutation authority, the word and meanings each aid was
+  written for and `MemoryAidQualityGate.accept`, reports every skipped aid,
+  and saves once. It rewrites a word's aid in place, because a hard delete
+  requests a full sync audit.
+- `modelRaw` names the writer. A current aid by a non-Gemini writer is used
+  as is and never triggers a request.
+- `VocabLibraryReadModel` marks `hasMemoryAid` once per page load through
+  `MemoryAidIndex`; no per-card fetches. The Mac shows it as static text
+  (있음 / 수집 대기 중); the Mac button stays until automatic collection
+  replaces it (#75).
