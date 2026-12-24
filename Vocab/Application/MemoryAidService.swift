@@ -282,9 +282,10 @@ struct MemoryAidPromptBuilder {
         Content rules, most important first:
         1. Accuracy. State only what you are sure of. A wrong origin or meaning is worse than none.
         2. Cover the given meanings only. When they share one core image, put that image in 한줄 기억 so the learner can derive each meaning from it.
-        3. Choose the single strategy that fits this word best, trying them in this order, and write only that section:
-           - 형태/어원: when the word splits into parts (prefix, root, suffix) that are well established and really lead to the meaning. Show the parts and their meanings.
-           - 연상 포인트: otherwise. Describe one concrete scene that shows the meaning. Use a Korean sound cue only when it is close to the real pronunciation and leads to the meaning.
+        3. Help the learner get from the word itself to its meaning. Write at most one of these sections, the first that truly works:
+           - 형태/어원: the word splits into parts (prefix, root, suffix) that are well established and really lead to the meaning. Show the parts and their meanings.
+           - 연상 포인트: a cue the learner notices in the word's spelling or sound, written as "cue → meaning". Try, in this order: a related word they already know (hefty: heave), a loanword used in Korean (prompt: 프롬프터), a fixed phrase (foe: friend or foe), a Korean sound cue close to the real pronunciation.
+           A scene that only pictures the meaning is not a cue: someone who forgot the meaning cannot reach it from the word. When nothing works, leave both sections out.
         4. 예문: one short, natural exam-level sentence per clearly different meaning, at most three. Each sentence must contain the word itself, in its given or a regularly inflected form, and make the meaning clear from context. The Korean line translates that sentence.
         5. 비교: only when learners really mix this word up with another one (similar spelling or meaning). Name that one word and the point that tells them apart. Otherwise leave the section out.
         6. Leave out anything generic that would also fit another word. Never write that something is uncertain; omit it.
@@ -295,7 +296,7 @@ struct MemoryAidPromptBuilder {
         ## 한줄 기억
         - (one line linking the word to its meaning)
 
-        ## 형태/어원 or ## 연상 포인트
+        ## 형태/어원 or ## 연상 포인트 (only when rule 3 finds one)
         - (one line)
 
         ## 예문

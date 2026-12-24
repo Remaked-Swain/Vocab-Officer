@@ -158,7 +158,7 @@ final class MemoryAidTransferTests: XCTestCase {
         - 근원에서 결과를 끌어내는 그림
 
         ## 연상 포인트
-        - 우물에서 물을 길어 올리는 장면
+        - derive 속의 river(강) → 강에서 물을 끌어내다
 
         ## 예문
         - EN: We derive energy from food.

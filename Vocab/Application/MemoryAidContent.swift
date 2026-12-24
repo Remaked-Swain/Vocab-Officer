@@ -5,6 +5,7 @@ import SwiftData
 enum MemoryAidRejection: Error, Equatable {
     case malformed
     case strategyCount
+    case associationMissesCue
     case exampleMissesHeadword
 
     var instruction: String {
@@ -12,7 +13,9 @@ enum MemoryAidRejection: Error, Equatable {
         case .malformed:
             "it did not follow the output format, or a line was a placeholder, too short, or too long."
         case .strategyCount:
-            "it must contain exactly one of the sections 형태/어원 and 연상 포인트."
+            "it must not contain both of the sections 형태/어원 and 연상 포인트."
+        case .associationMissesCue:
+            "연상 포인트 must be written as \"cue → meaning\", starting from a cue in the word itself. Leave the section out when there is none."
         case .exampleMissesHeadword:
             "every English example must contain the word itself."
         }
@@ -62,11 +65,19 @@ enum MemoryAidQualityGate {
     /// than `parsed`, which must keep reading aids stored under older rules.
     static func accept(_ markdown: String, for word: WordRecord) throws(MemoryAidRejection) -> String {
         guard let aid = parsed(markdown) else { throw .malformed }
-        guard (aid.etymology == nil) != (aid.association == nil) else { throw .strategyCount }
+        guard aid.etymology == nil || aid.association == nil else { throw .strategyCount }
+        guard aid.association.map(leadsFromCue) ?? true else { throw .associationMissesCue }
         guard aid.examples.allSatisfy({ MemoryAidHeadwordMatcher.contains(word.term, in: $0.english) }) else {
             throw .exampleMissesHeadword
         }
         return aid.normalizedMarkdown
+    }
+
+    /// Whether an association reads "cue → meaning". This keeps out a scene
+    /// that only pictures the meaning; whether the cue is good is for review.
+    private static func leadsFromCue(_ association: String) -> Bool {
+        let steps = association.components(separatedBy: "→")
+        return steps.count > 1 && steps.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     /// Reads any stored aid. Every section except 한줄 기억 and 예문 is optional,
@@ -168,10 +179,11 @@ enum MemoryAidQualityGate {
 /// inflection. It catches examples written for another word; it is not a
 /// morphological analyzer, so an irregular form (went) is asked for again.
 enum MemoryAidHeadwordMatcher {
-    /// Slots in phrase headwords such as "provide A with B", and the "be" of
-    /// "be accustomed to", which a sentence writes as is, was or been.
+    /// Slots in phrase headwords such as "provide A with B" and "instead of O",
+    /// and the "be" of "be accustomed to", which a sentence writes as is, was
+    /// or been.
     private static let placeholders: Set<String> = [
-        "a", "b", "be", "sb", "sth", "one", "s", "oneself", "someone", "something", "somebody"
+        "a", "b", "o", "be", "sb", "sth", "one", "s", "oneself", "someone", "something", "somebody"
     ]
 
     static func contains(_ headword: String, in sentence: String) -> Bool {
