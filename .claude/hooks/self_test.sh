@@ -19,7 +19,7 @@ expect_status() {
   [[ "$actual" -eq "$expected" ]] || fail "expected $expected, got $actual: $* :: $(cat "$temp_dir/out")"
 }
 
-for script in "$HARNESS"/hooks/*.sh "$HARNESS"/lint/*.sh "$HARNESS/skills/verify/select.sh"; do
+for script in "$HARNESS"/hooks/*.sh "$HARNESS"/lint/*.sh "$HARNESS"/skills/*/*.sh; do
   bash -n "$script" || fail "syntax: $script"
 done
 jq empty "$HARNESS/settings.json" || fail "settings.json is not valid JSON"
