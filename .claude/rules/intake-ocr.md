@@ -1,9 +1,13 @@
 ---
 paths:
   - "Vocab/Application/OCR*.swift"
+  - "Vocab/Application/Intake*.swift"
+  - "Vocab/Application/VocabularyIntake.swift"
   - "Vocab/Presentation/TodayIntakeView.swift"
+  - "Vocab/Presentation/IntakeCorrectionSection.swift"
   - "Vocab/Infrastructure/TextNormalizer.swift"
   - "VocabTests/Application/OCR*.swift"
+  - "VocabTests/Application/Intake*.swift"
   - "VocabTests/Fixtures/**"
   - "script/measure_intake_performance.sh"
 ---
@@ -108,6 +112,19 @@ paths:
   scrolls so small windows reach the list and save bar. It only displays
   and applies fixes; it has no source image or row table and never
   registers on its own.
+- Correction by Claude (user decisions, #81): the OCR mode exports the text,
+  OCR hints and the stored meanings of words it would merge with
+  (`IntakeRequestFile`), and applies a result file (`IntakeCorrection`) as
+  new text plus aids. A result must account for every current line as a
+  row's `source` or in `removed`, else it is refused and nothing changes.
+  The app shows each change, note and aid, in paste mode too since both
+  modes share the text; only the user saves.
+- Aids wait in the draft by normalized headword (`DraftMemoryAid`) and are
+  stored in the registration save. One is left out, and shown as such, when
+  its meanings differ from the word's merged meanings, or when the quality
+  gate rejects it. Intake works the same without a correction.
+- The root owns the unsaved intake (`IntakeDraftSession`): it survives page
+  changes, not an app restart.
 - One cached `PasteAnalysis` per text mutation; the parser streams lines
   without per-line regex.
 - Vocabulary payloads never enter repository files, fixtures or evidence.

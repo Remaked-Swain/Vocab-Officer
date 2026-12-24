@@ -59,15 +59,24 @@ enum MemoryAidQualityGate {
         }
     }
 
+    /// Version of the content rules, stored with every aid; an aid of an older
+    /// version counts as outdated.
+    static let rulesVersion = 5
+
     private static let maximumExampleCount = 3
 
-    /// Accepts a newly written aid for `word` as normalized Markdown. Stricter
-    /// than `parsed`, which must keep reading aids stored under older rules.
     static func accept(_ markdown: String, for word: WordRecord) throws(MemoryAidRejection) -> String {
+        try accept(markdown, headword: word.term)
+    }
+
+    /// Accepts a newly written aid for `headword` as normalized Markdown.
+    /// Stricter than `parsed`, which must keep reading aids stored under older
+    /// rules.
+    static func accept(_ markdown: String, headword: String) throws(MemoryAidRejection) -> String {
         guard let aid = parsed(markdown) else { throw .malformed }
         guard aid.etymology == nil || aid.association == nil else { throw .strategyCount }
         guard aid.association.map(leadsFromCue) ?? true else { throw .associationMissesCue }
-        guard aid.examples.allSatisfy({ MemoryAidHeadwordMatcher.contains(word.term, in: $0.english) }) else {
+        guard aid.examples.allSatisfy({ MemoryAidHeadwordMatcher.contains(headword, in: $0.english) }) else {
             throw .exampleMissesHeadword
         }
         return aid.normalizedMarkdown
@@ -225,6 +234,51 @@ enum MemoryAidHeadwordMatcher {
             add(base + String(last), ["es", "ed", "ing", "er", "est"])
         }
         return forms
+    }
+}
+
+/// Stores aids written outside the app next to their words. The caller saves,
+/// so an aid can share the save that registers its word.
+struct MemoryAidWriter {
+    private let context: ModelContext
+    private var newestByWord: [UUID: MemoryAidCacheRecord]
+
+    /// `wordIDs` limits the lookup of existing aids; nil reads all of them.
+    init(context: ModelContext, wordIDs: [UUID]? = nil) throws {
+        self.context = context
+        var descriptor = FetchDescriptor<MemoryAidCacheRecord>(predicate: #Predicate { $0.deletedAt == nil })
+        if let wordIDs {
+            descriptor.predicate = #Predicate { $0.deletedAt == nil && wordIDs.contains($0.wordID) }
+        }
+        newestByWord = Dictionary(
+            try context.fetch(descriptor).map { ($0.wordID, $0) },
+            uniquingKeysWith: { $0.generatedAt >= $1.generatedAt ? $0 : $1 }
+        )
+    }
+
+    /// Stores accepted Markdown for the word's current meanings. An existing
+    /// aid is rewritten in place: deleting it would request a full sync audit.
+    mutating func store(_ markdown: String, by author: String, for word: WordRecord, at date: Date) {
+        let signature = MemoryAidQualityGate.contentSignature(for: word)
+        guard let existing = newestByWord[word.id] else {
+            let record = MemoryAidCacheRecord(
+                wordID: word.id,
+                modelRaw: author,
+                promptVersion: MemoryAidQualityGate.rulesVersion,
+                contentSignature: signature,
+                markdown: markdown,
+                generatedAt: date
+            )
+            context.insert(record)
+            newestByWord[word.id] = record
+            return
+        }
+        existing.modelRaw = author
+        existing.promptVersion = MemoryAidQualityGate.rulesVersion
+        existing.contentSignature = signature
+        existing.markdown = markdown
+        existing.generatedAt = date
+        existing.updatedAt = date
     }
 }
 

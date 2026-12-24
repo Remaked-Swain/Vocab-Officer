@@ -12,6 +12,30 @@ struct WordDraft: Identifiable {
     }
 }
 
+/// An accepted aid waiting for its word to be registered.
+struct DraftMemoryAid: Equatable, Sendable {
+    let markdown: String
+    /// Stored as the aid's model name.
+    let author: String
+    private let coveredMeanings: Set<String>
+
+    init(markdown: String, author: String, coveredMeanings: [String]) {
+        self.markdown = markdown
+        self.author = author
+        self.coveredMeanings = Self.normalized(coveredMeanings)
+    }
+
+    /// Whether the aid was written for exactly these meanings. One edited
+    /// afterwards, or an existing word's other meaning, makes it outdated.
+    func covers(_ meanings: [String]) -> Bool {
+        coveredMeanings == Self.normalized(meanings)
+    }
+
+    private static func normalized(_ meanings: [String]) -> Set<String> {
+        Set(meanings.map(TextNormalizer.normalizeKorean))
+    }
+}
+
 struct VocabularyRegistrationResult {
     let words: [WordRecord]
     let inputRowCount: Int
@@ -19,6 +43,7 @@ struct VocabularyRegistrationResult {
     let matchedExistingHeadwordCount: Int
     let duplicateInputRowCount: Int
     let meaningsAddedToExistingHeadwords: Int
+    let memoryAidCount: Int
 }
 
 enum MeaningTextSplitter {

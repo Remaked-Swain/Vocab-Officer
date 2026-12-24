@@ -19,10 +19,27 @@ struct MemoryAidRequestFile: Codable, Equatable, Sendable {
     var version = Self.currentVersion
     let words: [Word]
 
-    func encoded() throws -> Data {
+    func encoded() throws -> Data { try JSONEncoder.readableFile.encode(self) }
+}
+
+extension JSONEncoder {
+    /// Stable, readable output for the files the user hands over.
+    static var readableFile: JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(self)
+        return encoder
+    }
+}
+
+enum PickedFile {
+    /// Reads a file the user picked inside its security scope; nil when it is
+    /// larger than `maximumByteCount`, without loading it.
+    static func data(at url: URL, maximumByteCount: Int) throws -> Data? {
+        let hasScope = url.startAccessingSecurityScopedResource()
+        defer { if hasScope { url.stopAccessingSecurityScopedResource() } }
+        guard let byteCount = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              byteCount <= maximumByteCount else { return nil }
+        return try Data(contentsOf: url)
     }
 }
 
@@ -49,11 +66,10 @@ struct MemoryAidResultFile: Codable, Equatable, Sendable {
     /// Reads a file the user picked, refusing an oversized one before loading it.
     @concurrent
     static func data(at url: URL) async throws -> Data {
-        let hasScope = url.startAccessingSecurityScopedResource()
-        defer { if hasScope { url.stopAccessingSecurityScopedResource() } }
-        guard let byteCount = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              byteCount <= maximumByteCount else { throw MemoryAidTransferError.unreadableFile }
-        return try Data(contentsOf: url)
+        guard let data = try PickedFile.data(at: url, maximumByteCount: maximumByteCount) else {
+            throw MemoryAidTransferError.unreadableFile
+        }
+        return data
     }
 
     static func decoded(from data: Data) throws -> MemoryAidResultFile {
@@ -124,8 +140,7 @@ enum MemoryAidTransfer {
     }
 
     /// Checks every aid like a generated one and saves the accepted ones at
-    /// once. An existing aid is rewritten in place: deleting it would request a
-    /// full sync audit.
+    /// once.
     @concurrent
     static func importResults(
         from data: Data,
@@ -145,11 +160,7 @@ enum MemoryAidTransfer {
             try context.fetch(wordDescriptor).map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        var newestAids = Dictionary(
-            try context.fetch(FetchDescriptor<MemoryAidCacheRecord>(predicate: #Predicate { $0.deletedAt == nil }))
-                .map { ($0.wordID, $0) },
-            uniquingKeysWith: { $0.generatedAt >= $1.generatedAt ? $0 : $1 }
-        )
+        var writer = try MemoryAidWriter(context: context)
 
         var summary = MemoryAidImportSummary()
         let importedAt = Date.now
@@ -170,25 +181,7 @@ enum MemoryAidTransfer {
                 summary.rejectedTerms.append(word.term)
                 continue
             }
-            if let existing = newestAids[word.id] {
-                existing.modelRaw = file.author
-                existing.promptVersion = MemoryAidPromptBuilder.version
-                existing.contentSignature = signature
-                existing.markdown = markdown
-                existing.generatedAt = importedAt
-                existing.updatedAt = importedAt
-            } else {
-                let record = MemoryAidCacheRecord(
-                    wordID: word.id,
-                    modelRaw: file.author,
-                    promptVersion: MemoryAidPromptBuilder.version,
-                    contentSignature: signature,
-                    markdown: markdown,
-                    generatedAt: importedAt
-                )
-                context.insert(record)
-                newestAids[word.id] = record
-            }
+            writer.store(markdown, by: file.author, for: word, at: importedAt)
             summary.importedCount += 1
         }
         if context.hasChanges { try context.save() }

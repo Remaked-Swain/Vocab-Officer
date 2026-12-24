@@ -241,7 +241,7 @@ enum MemoryAidRequestPolicy {
 }
 
 struct MemoryAidPromptBuilder {
-    static let version = 5
+    static let version = MemoryAidQualityGate.rulesVersion
 
     static func build(for word: WordRecord) -> String {
         """

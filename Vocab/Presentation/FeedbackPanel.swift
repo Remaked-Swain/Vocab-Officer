@@ -18,6 +18,9 @@ enum VocabularyRegistrationFeedback {
         if result.meaningsAddedToExistingHeadwords > 0 {
             details.append("기존 표제어에 새 뜻 추가 \(result.meaningsAddedToExistingHeadwords)개")
         }
+        if result.memoryAidCount > 0 {
+            details.append("암기 도움 \(result.memoryAidCount)개")
+        }
 
         var message = "입력 \(result.inputRowCount)개를 모두 처리했습니다. \(details.joined(separator: " · "))."
         if result.matchedExistingHeadwordCount > 0 || result.duplicateInputRowCount > 0 {

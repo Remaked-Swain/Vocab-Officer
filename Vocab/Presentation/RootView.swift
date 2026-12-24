@@ -68,6 +68,8 @@ struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @State private var selection: NavigationItem? = .intake
+    /// Kept here so an unsaved intake survives a visit to another page.
+    @State private var intakeSession = IntakeDraftSession(spellChecker: AppKitOCRSpellChecker())
     @State private var studyCardFaceStates: [UUID: Bool] = [:]
     @State private var hydrationState: VocabHydrationState = .localOnly
     @State private var hydrationMessage: String?
@@ -134,7 +136,7 @@ struct RootView: View {
                 let item = selection ?? .intake
                 Group {
                     switch item {
-                    case .intake: TodayIntakeView()
+                    case .intake: TodayIntakeView(session: intakeSession)
                     case .test: TestSetupView()
                     case .study: StudyCardsView(faceStates: $studyCardFaceStates)
                     case .review: ReviewView()

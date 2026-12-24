@@ -15,6 +15,8 @@ struct IntakeTextView: NSViewRepresentable {
     @Binding var text: String
     let reveal: IntakeTextReveal?
     let font: NSFont
+    /// On for corrected text only, whose lines are all `headword<TAB>meanings`.
+    let alignsColumns: Bool
     let accessibilityLabel: String
 
     func makeCoordinator() -> Coordinator {
@@ -41,11 +43,29 @@ struct IntakeTextView: NSViewRepresentable {
         return scrollView
     }
 
+    /// Lines up the meanings of `headword<TAB>meanings` lines. The half
+    /// character keeps a gap after a headword that ends at a column.
+    private func setColumnStyle(of textView: NSTextView) {
+        let style = NSMutableParagraphStyle()
+        if alignsColumns {
+            style.tabStops = []
+            style.defaultTabInterval = font.maximumAdvancement.width * 16.5
+        }
+        textView.defaultParagraphStyle = style
+        textView.typingAttributes[.paragraphStyle] = style
+        guard let storage = textView.textStorage else { return }
+        storage.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: storage.length))
+    }
+
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? NSTextView else { return }
         context.coordinator.text = $text
         if textView.string != text {
             context.coordinator.replaceText(of: textView, with: text)
+        }
+        if context.coordinator.hasAlignedColumns != alignsColumns {
+            context.coordinator.hasAlignedColumns = alignsColumns
+            setColumnStyle(of: textView)
         }
         guard let reveal, reveal.id != context.coordinator.revealedID else { return }
         context.coordinator.revealedID = reveal.id
@@ -59,6 +79,7 @@ struct IntakeTextView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<String>
         var revealedID: Int?
+        var hasAlignedColumns = false
         private var isReplacingText = false
 
         init(text: Binding<String>) {

@@ -4,39 +4,18 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct TodayIntakeView: View {
-    private enum IntakeMode: String, CaseIterable, Identifiable {
-        case paste = "붙여넣기"
-        case image = "이미지 OCR"
-        case manual = "직접 입력"
-
-        var id: String { rawValue }
-
-        var symbol: String {
-            switch self {
-            case .paste: "doc.on.clipboard"
-            case .image: "text.viewfinder"
-            case .manual: "tablecells"
-            }
-        }
-    }
+    @Bindable var session: IntakeDraftSession
 
     @Environment(\.modelContext) private var context
     @Environment(\.vocabStoreRevision) private var storeRevision
-    @State private var mode: IntakeMode = .paste
-    @State private var review = OCRReviewSession(spellChecker: AppKitOCRSpellChecker())
     @State private var editorReveal: IntakeTextReveal?
     @State private var revealedReviewID: OCRReviewItem.ID?
-    @State private var pastedText = ""
-    @State private var pasteAnalysis = PasteAnalysis.empty
-    @State private var drafts = (0..<20).map { _ in WordDraft() }
-    @State private var message: String?
-    @State private var isError = false
     @State private var isImportingImage = false
-    @State private var isRecognizingText = false
-    @State private var ocrSuspectedMissingNumbers: [String] = []
+
+    private var review: OCRReviewSession { session.review }
 
     private var filledCount: Int {
-        drafts.filter { !$0.term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+        session.manualDrafts.filter { !$0.term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
     }
 
     /// The page scrolls as a whole so a small window still reaches the review
@@ -56,41 +35,25 @@ struct TodayIntakeView: View {
         .toolbar {
             ToolbarItem {
                 Button {
-                    pastedText = ""
-                    pasteAnalysis = .empty
-                    drafts = (0..<20).map { _ in WordDraft() }
-                    message = nil
-                    ocrSuspectedMissingNumbers = []
-                    review.reset()
+                    session.clear()
                 } label: {
                     Label("입력 내용 비우기", systemImage: "eraser")
                 }
                 .help("입력 내용 비우기")
             }
         }
-        .onChange(of: pastedText) {
-            updatePasteAnalysis()
-            if mode == .image {
-                review.textDidChange(pastedText)
-            }
-        }
-        .task(id: ReviewLibraryKey(storeRevision: storeRevision, isReviewing: mode == .image)) {
+        .task(id: ReviewLibraryKey(storeRevision: storeRevision, isReviewing: session.mode == .image)) {
             await loadReviewLibrary()
         }
-        .onChange(of: mode) { _, newMode in
-            if newMode != .image {
-                ocrSuspectedMissingNumbers = []
-            } else {
-                review.textDidChange(pastedText)
-            }
-            updatePasteAnalysis()
+        .task(id: storeRevision) {
+            await session.reloadExistingWords(in: context.container)
         }
     }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline, spacing: 16) {
-                Picker("입력 방법", selection: $mode) {
+                Picker("입력 방법", selection: $session.mode) {
                     ForEach(IntakeMode.allCases) { mode in
                         Label(mode.rawValue, systemImage: mode.symbol).tag(mode)
                     }
@@ -110,7 +73,7 @@ struct TodayIntakeView: View {
             FeedbackPanel(items: feedbackItems)
                 .accessibilityLabel("입력 상태 안내")
 
-            switch mode {
+            switch session.mode {
             case .paste:
                 pasteEntry
             case .image:
@@ -132,11 +95,11 @@ struct TodayIntakeView: View {
                         Button {
                             isImportingImage = true
                         } label: {
-                            Label(isRecognizingText ? "텍스트 추출 중..." : "이미지 선택", systemImage: "photo.on.rectangle")
+                            Label(session.isRecognizingText ? "텍스트 추출 중..." : "이미지 선택", systemImage: "photo.on.rectangle")
                         }
                         .controlSize(.large)
-                        .disabled(isRecognizingText)
-                        if isRecognizingText {
+                        .disabled(session.isRecognizingText)
+                        if session.isRecognizingText {
                             ProgressView()
                                 .controlSize(.small)
                         }
@@ -146,6 +109,8 @@ struct TodayIntakeView: View {
                 }
                 .padding(10)
             }
+
+            IntakeCorrectionSection(session: session)
 
             parsedSaveBar(title: "검수한 단어 저장")
         }
@@ -193,7 +158,7 @@ struct TodayIntakeView: View {
                 }
             } else if !items.isEmpty {
                 reviewRows(items)
-            } else if !pastedText.isEmpty {
+            } else if !session.pastedText.isEmpty {
                 Text("자동으로 찾은 의심 항목이 없습니다. 저장 전 원본과 대조하세요.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -252,9 +217,8 @@ struct TodayIntakeView: View {
     }
 
     private func reveal(_ item: OCRReviewItem) {
-        guard let range = OCRReviewAnalyzer.lineRange(of: item, in: pastedText) else {
-            message = "'\(item.term)' 줄이 바뀌었습니다. 목록이 갱신되면 다시 시도하세요."
-            isError = true
+        guard let range = OCRReviewAnalyzer.lineRange(of: item, in: session.pastedText) else {
+            session.show("'\(item.term)' 줄이 바뀌었습니다. 목록이 갱신되면 다시 시도하세요.", isError: true)
             return
         }
         revealedReviewID = item.id
@@ -262,9 +226,8 @@ struct TodayIntakeView: View {
     }
 
     private func apply(_ fix: OCRReviewFix, of item: OCRReviewItem) {
-        guard let updated = OCRReviewAnalyzer.applying(fix, of: item, to: pastedText) else {
-            message = "'\(item.term)' 줄이 바뀌어 제안을 적용하지 않았습니다. 목록이 갱신되면 다시 시도하세요."
-            isError = true
+        guard let updated = OCRReviewAnalyzer.applying(fix, of: item, to: session.pastedText) else {
+            session.show("'\(item.term)' 줄이 바뀌어 제안을 적용하지 않았습니다. 목록이 갱신되면 다시 시도하세요.", isError: true)
             return
         }
         if item.kind == .newWordNearExisting {
@@ -273,13 +236,13 @@ struct TodayIntakeView: View {
             // The notice's excerpt is the new headword, i.e. the fix label.
             review.dismiss(kind: .existingWord, line: fix.replacementLine, excerpt: fix.label)
         }
-        pastedText = updated
+        session.pastedText = updated
     }
 
     /// Rebuilds the library index off the main actor only when the store
     /// changed since the last build and the OCR review is showing.
     private func loadReviewLibrary() async {
-        guard mode == .image, review.needsLibrary(at: storeRevision) else { return }
+        guard session.mode == .image, review.needsLibrary(at: storeRevision) else { return }
         let revision = storeRevision
         // A failed read keeps the previous index: review then misses only
         // library matches, and the next store revision retries.
@@ -302,6 +265,11 @@ struct TodayIntakeView: View {
                 .padding(10)
             }
 
+            // Both text modes share the text, so its correction stays in view.
+            if session.hasCorrection {
+                IntakeCorrectionSection(session: session)
+            }
+
             parsedSaveBar(title: "붙여넣은 단어 저장")
         }
     }
@@ -313,9 +281,10 @@ struct TodayIntakeView: View {
 
     private func intakeTextEditor(accessibilityLabel: String) -> some View {
         IntakeTextView(
-            text: $pastedText,
+            text: $session.pastedText,
             reveal: editorReveal,
             font: Self.editorFont,
+            alignsColumns: session.hasCorrection,
             accessibilityLabel: accessibilityLabel
         )
             .padding(10)
@@ -331,17 +300,17 @@ struct TodayIntakeView: View {
 
     private func parsedSaveBar(title: String) -> some View {
         HStack {
-            Text("\(pasteAnalysis.drafts.count)개")
+            Text("\(session.pasteAnalysis.drafts.count)개")
                 .font(.title2.monospacedDigit().weight(.semibold))
-                .accessibilityLabel("인식된 신규 단어 \(pasteAnalysis.drafts.count)개")
+                .accessibilityLabel("인식된 신규 단어 \(session.pasteAnalysis.drafts.count)개")
             Spacer()
             Button(title) {
-                save(pasteAnalysis.drafts)
+                save(session.pasteAnalysis.drafts, memoryAids: session.memoryAids)
             }
             .keyboardShortcut(.return, modifiers: .command)
             .controlSize(.large)
             .buttonStyle(.borderedProminent)
-            .disabled(!pasteAnalysis.isReady)
+            .disabled(!session.pasteAnalysis.isReady)
             .help("⌘Return")
         }
     }
@@ -356,9 +325,9 @@ struct TodayIntakeView: View {
                 Text("\(filledCount)개")
                     .font(.title2.monospacedDigit().weight(.semibold))
             }
-            Table($drafts) {
+            Table($session.manualDrafts) {
                 TableColumn("#") { draft in
-                    if let index = drafts.firstIndex(where: { $0.id == draft.wrappedValue.id }) {
+                    if let index = session.manualDrafts.firstIndex(where: { $0.id == draft.wrappedValue.id }) {
                         Text("\(index + 1)")
                             .font(.body)
                             .foregroundStyle(.secondary)
@@ -385,12 +354,12 @@ struct TodayIntakeView: View {
 
             HStack {
                 Button("입력 행 20개 추가") {
-                    drafts.append(contentsOf: (0..<20).map { _ in WordDraft() })
+                    session.manualDrafts += IntakeDraftSession.emptyManualDrafts
                 }
                 .controlSize(.large)
                 Spacer()
                 Button("입력한 단어 저장") {
-                    save(drafts)
+                    save(session.manualDrafts)
                 }
                 .controlSize(.large)
                 .buttonStyle(.borderedProminent)
@@ -399,42 +368,38 @@ struct TodayIntakeView: View {
         }
     }
 
-    private func save(_ values: [WordDraft]) {
+    private func save(_ values: [WordDraft], memoryAids: [String: DraftMemoryAid] = [:]) {
         do {
-            let result = try LearningCoordinator(context: context).registerWordsWithSummary(values)
-            message = VocabularyRegistrationFeedback.successMessage(for: result)
-            isError = false
-            pastedText = ""
-            pasteAnalysis = .empty
-            drafts = (0..<20).map { _ in WordDraft() }
-            ocrSuspectedMissingNumbers = []
-            review.reset()
+            let result = try LearningCoordinator(context: context)
+                .registerWordsWithSummary(values, memoryAids: memoryAids)
+            session.clear()
+            session.show(VocabularyRegistrationFeedback.successMessage(for: result))
         } catch {
-            message = error.localizedDescription
-            isError = true
+            session.show(error.localizedDescription, isError: true)
         }
     }
 
     private var feedbackItems: [FeedbackItem] {
         var items: [FeedbackItem] = []
 
-        if let message {
+        if let message = session.message {
             items.append(
                 FeedbackItem(
                     text: message,
-                    systemImage: isError ? "exclamationmark.triangle" : "checkmark.circle",
-                    color: isError ? .red : .green
+                    systemImage: session.isError ? "exclamationmark.triangle" : "checkmark.circle",
+                    color: session.isError ? .red : .green
                 )
             )
         }
 
-        switch mode {
+        switch session.mode {
         case .paste, .image:
+            let analysis = session.pasteAnalysis
             items.append(
                 FeedbackItem(
-                    text: pasteAnalysis.status,
-                    systemImage: pasteAnalysis.isReady ? "checkmark.circle.fill" : "info.circle",
-                    color: pasteAnalysis.isReady ? .green : .secondary
+                    text: analysis.status,
+                    systemImage: analysis.isReady ? "checkmark.circle.fill" : "info.circle",
+                    color: analysis.isReady ? .green : .secondary
                 )
             )
         case .manual:
@@ -452,86 +417,20 @@ struct TodayIntakeView: View {
         return items
     }
 
-    private func updatePasteAnalysis() {
-        pasteAnalysis = analyzePaste(
-            pastedText,
-            additionalMissingNumbers: mode == .image ? ocrSuspectedMissingNumbers : []
-        )
-    }
-
-    private func analyzePaste(
-        _ text: String,
-        additionalMissingNumbers: [String] = []
-    ) -> PasteAnalysis {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return .empty
-        }
-        let ocrResult = OCRVocabularyFormattingResult(
-            text: text,
-            suspectedMissingNumbers: additionalMissingNumbers
-        )
-        let missingNumbers = orderedUnique(
-            IntakeNumberSequenceAnalyzer.missingNumbers(in: text) +
-            ocrResult.unresolvedMissingNumbers(in: text)
-        )
-        let suffix = missingNumbers.isEmpty
-            ? ""
-            : " 누락 의심 번호: \(missingNumbers.joined(separator: ", "))"
-        do {
-            let drafts = try DailyIntakePasteParser.parse(text)
-            return PasteAnalysis(
-                drafts: drafts,
-                status: "\(drafts.count)개가 확인되었습니다. 단어장에 저장할 수 있습니다.\(suffix)",
-                isReady: true
-            )
-        } catch {
-            return PasteAnalysis(
-                drafts: [],
-                status: "\(error.localizedDescription)\(suffix)",
-                isReady: false
-            )
-        }
-    }
-
     private func handleImageImport(_ result: Result<[URL], Error>) {
         do {
             let urls = try result.get()
             guard !urls.isEmpty else { return }
-            isRecognizingText = true
-            ocrSuspectedMissingNumbers = []
+            session.beginRecognition()
             Task {
                 do {
-                    let result = try await recognizeText(from: urls)
-                    await MainActor.run {
-                        ocrSuspectedMissingNumbers = result.suspectedMissingNumbers
-                        review.adopt(result)
-                        pastedText = result.text
-                        pasteAnalysis = analyzePaste(
-                            result.text,
-                            additionalMissingNumbers: result.suspectedMissingNumbers
-                        )
-                        message = "\(urls.count)장 이미지에서 OCR 텍스트를 추출했습니다. 저장 전 원본 캡쳐본과 대조하세요."
-                        isError = false
-                        isRecognizingText = false
-                    }
+                    session.finishRecognition(try await recognizeText(from: urls), pageCount: urls.count)
                 } catch {
-                    await MainActor.run {
-                        message = error.localizedDescription
-                        isError = true
-                        isRecognizingText = false
-                        // An empty editor shows the OCR outcome instead of the
-                        // paste prompt (which read as if typing were the
-                        // problem); existing text keeps its own analysis so
-                        // it stays reviewable and saveable.
-                        if pastedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            pasteAnalysis = .ocrFailed
-                        }
-                    }
+                    session.failRecognition(error)
                 }
             }
         } catch {
-            message = error.localizedDescription
-            isError = true
+            session.show(error.localizedDescription, isError: true)
         }
     }
 
@@ -548,31 +447,19 @@ struct TodayIntakeView: View {
             return try OCRVocabularyFormatter.formatPagesWithDiagnostics(pages)
         }.value
     }
+}
 
-    private func orderedUnique(_ values: [String]) -> [String] {
-        var seen: Set<String> = []
-        var result: [String] = []
-        for value in values where seen.insert(value).inserted {
-            result.append(value)
+private extension IntakeMode {
+    var symbol: String {
+        switch self {
+        case .paste: "doc.on.clipboard"
+        case .image: "text.viewfinder"
+        case .manual: "tablecells"
         }
-        return result
     }
 }
 
 private struct ReviewLibraryKey: Equatable {
     let storeRevision: Int
     let isReviewing: Bool
-}
-
-private struct PasteAnalysis {
-    static let empty = PasteAnalysis(drafts: [], status: "단어를 한 개 이상 붙여넣으세요.", isReady: false)
-    static let ocrFailed = PasteAnalysis(
-        drafts: [],
-        status: "이미지에서 단어를 가져오지 못했습니다. 위 안내를 확인한 뒤 이미지를 다시 선택하거나 직접 붙여넣으세요.",
-        isReady: false
-    )
-
-    let drafts: [WordDraft]
-    let status: String
-    let isReady: Bool
 }

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// finished aids. The user picks both files; nothing is sent anywhere.
 struct MemoryAidTransferSection: View {
     @Environment(\.modelContext) private var context
-    @State private var exportDocument: MemoryAidRequestDocument?
+    @State private var exportDocument: JSONFileDocument?
     @State private var isExporting = false
     @State private var isImporting = false
     @State private var isWorking = false
@@ -57,7 +57,7 @@ struct MemoryAidTransferSection: View {
     private func prepareExport() async {
         await perform {
             let request = try await MemoryAidTransfer.request(in: context.container)
-            exportDocument = MemoryAidRequestDocument(data: try request.encoded())
+            exportDocument = JSONFileDocument(data: try request.encoded())
             exportedWordCount = request.words.count
             isExporting = true
         }
@@ -114,26 +114,5 @@ private extension MemoryAidImportSummary {
             parts.append("작성 규칙에 맞지 않는 \(rejectedTerms.count)개는 제외했습니다: \(listed)\(suffix).")
         }
         return parts.joined(separator: " ")
-    }
-}
-
-private struct MemoryAidRequestDocument: FileDocument {
-    static let readableContentTypes: [UTType] = [.json]
-
-    let data: Data
-
-    init(data: Data) {
-        self.data = data
-    }
-
-    init(configuration: ReadConfiguration) throws {
-        guard let data = configuration.file.regularFileContents else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        self.data = data
-    }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
     }
 }

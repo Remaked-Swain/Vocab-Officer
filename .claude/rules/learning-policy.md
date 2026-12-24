@@ -193,7 +193,7 @@ paths:
   above it. Exception (user decision, #49): the macOS intake page scrolls
   as a whole so small windows reach every section, and holds only
   fixed-height inner scroll areas (intake editor, manual-entry table, OCR
-  review list past five rows). Prominent (`borderedProminent`) buttons are text-only on both
+  review list past five rows, correction list). Prominent (`borderedProminent`) buttons are text-only on both
   platforms.
 
 ## Pitfalls

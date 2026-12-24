@@ -1,6 +1,7 @@
 ---
 paths:
   - "Vocab/Application/MemoryAid*.swift"
+  - "Vocab/Application/IntakeCorrection.swift"
   - "Vocab/Presentation/MemoryAid*.swift"
   - "Vocab/Presentation/Shared/MemoryAid*.swift"
   - "VocabIOS/Presentation/VocabIOSMemoryAidViews.swift"
@@ -54,7 +55,9 @@ states them for a model; change both together and bump the prompt version.
   aids with 형태/어원 meet its rules, and a bump would have marked them
   outdated too. Its cue-less associations are replaced by a file import.
 - There is no manual regeneration: an aid is replaced only because the rules
-  or the word's meanings changed, or by a file import (#73).
+  or the word's meanings changed, by a file import (#73), or by saving an
+  intake whose applied correction carries an aid for the word (#81, see
+  `intake-ocr.md`). Both file paths write through `MemoryAidWriter`.
 - Retirement scrubs memory-aid caches and emits their tombstones.
 
 ## Transfer And Reading (user decisions, #73)
