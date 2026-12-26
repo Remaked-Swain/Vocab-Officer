@@ -114,7 +114,7 @@ enum MemoryAidTransfer {
         let context = ModelContext(container)
         var wordDescriptor = FetchDescriptor<WordRecord>(predicate: #Predicate { $0.deletedAt == nil })
         wordDescriptor.relationshipKeyPathsForPrefetching = [\.meanings, \.reviewState]
-        let currentVersion = MemoryAidPromptBuilder.version
+        let currentVersion = MemoryAidQualityGate.rulesVersion
         let currentAids = try context.fetch(FetchDescriptor<MemoryAidCacheRecord>(
             predicate: #Predicate { $0.deletedAt == nil && $0.promptVersion >= currentVersion }
         ))

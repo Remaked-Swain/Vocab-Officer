@@ -608,11 +608,6 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @AppStorage("reviewDefaultMode") private var reviewDefaultMode = "mixed"
     @AppStorage("showTypoSuggestions") private var showTypoSuggestions = true
-    @AppStorage("memoryAidModel") private var memoryAidModel = MemoryAidModel.defaultModel.rawValue
-    @State private var apiKey = ""
-    @State private var apiKeyLoaded = false
-    @State private var apiKeyMessage: String?
-    @State private var apiKeyError = false
     @State private var cloudKitState: VocabCloudKitAccountState = .unknown
     @AppStorage(VocabSyncMode.automaticActivationDisabledKey) private var automaticSyncDisabled = false
     @State private var firstUploadWaitReason: String?
@@ -724,42 +719,6 @@ struct SettingsView: View {
             }
 
             MemoryAidTransferSection()
-
-            Section("암기 도움 API") {
-                Picker("기본 모델", selection: $memoryAidModel) {
-                    ForEach(MemoryAidModel.allCases) { model in
-                        Text("\(model.displayName) · \(model.summary)")
-                            .tag(model.rawValue)
-                    }
-                }
-
-                SecureField("Gemini API 키", text: $apiKey)
-                    .textFieldStyle(.roundedBorder)
-
-                HStack {
-                    Button("API 키 저장") {
-                        saveAPIKey()
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button("API 키 삭제", role: .destructive) {
-                        deleteAPIKey()
-                    }
-                    .disabled(apiKey.isEmpty && apiKeyLoaded)
-                }
-
-                Text("Google AI Studio에서 발급한 Gemini API 키를 사용합니다. 무료 티어에서는 요청 내용이 제품 개선에 사용될 수 있습니다.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Text("이 키는 macOS 키체인에 저장되며, 앱 재설치 후에도 사용자가 직접 삭제하기 전까지 유지될 수 있습니다.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                if let apiKeyMessage {
-                    Label(apiKeyMessage, systemImage: apiKeyError ? "exclamationmark.triangle" : "checkmark.circle")
-                        .foregroundStyle(apiKeyError ? .red : .green)
-                }
-            }
             }
             .formStyle(.grouped)
             .frame(maxWidth: .infinity)
@@ -772,8 +731,6 @@ struct SettingsView: View {
         .contentMargins(24, for: .scrollContent)
         .frame(minWidth: 600, idealWidth: 820, minHeight: 480, idealHeight: 760)
         .task {
-            memoryAidModel = MemoryAidModel.resolve(storedRawValue: memoryAidModel).rawValue
-            await loadAPIKey()
             // Opening Settings shows the real account and first-sync state
             // instead of the unchecked defaults; only the button may audit.
             await checkCloudKitStatus(allowsFullAudit: false)
@@ -1014,41 +971,6 @@ struct SettingsView: View {
         }
         return "iCloud 동기화 중 문제가 발생했습니다. iCloud 로그인, 네트워크 상태, 앱 서명 권한을 확인한 뒤 다시 시도하세요."
     }
-
-    private func loadAPIKey() async {
-        do {
-            apiKey = try GeminiAPIKeyStore.shared.load() ?? ""
-            apiKeyLoaded = true
-        } catch {
-            apiKeyMessage = error.localizedDescription
-            apiKeyError = true
-        }
-    }
-
-    private func saveAPIKey() {
-        do {
-            try GeminiAPIKeyStore.shared.save(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))
-            apiKeyMessage = "Gemini API 키를 저장했습니다."
-            apiKeyError = false
-            apiKeyLoaded = true
-        } catch {
-            apiKeyMessage = error.localizedDescription
-            apiKeyError = true
-        }
-    }
-
-    private func deleteAPIKey() {
-        do {
-            try GeminiAPIKeyStore.shared.delete()
-            apiKey = ""
-            apiKeyMessage = "Gemini API 키를 삭제했습니다."
-            apiKeyError = false
-        } catch {
-            apiKeyMessage = error.localizedDescription
-            apiKeyError = true
-        }
-    }
-
 }
 
 struct VocabBootstrapClaimSettingsPresentation: Equatable {
