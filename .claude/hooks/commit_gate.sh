@@ -20,6 +20,18 @@ changed="$(vocab_changed_paths "$root")"
 gated="$(grep -E "$VOCAB_GATED_PATHS" <<< "$changed" || true)"
 [[ -n "$gated" ]] || exit 0
 
+# The fixed rule never travels with product changes.
+if grep -Fxq "$VOCAB_FIXED_RULE" <<< "$changed"; then
+  other="$(grep -Ev "$VOCAB_HARNESS_PATHS" <<< "$changed" || true)"
+  if [[ -n "$other" ]]; then
+    {
+      echo "Commit blocked: $VOCAB_FIXED_RULE changes in its own PR, beside harness files only."
+      sed 's/^/  /' <<< "$other" | head -20
+    } >&2
+    exit 2
+  fi
+fi
+
 # Lint at commit too: Swift can change outside Edit/Write (checkout, apply).
 if grep -Eq '(\.swift$|^\.claude/lint/)' <<< "$gated"; then
   if ! lint_output="$("$root/.claude/lint/swift_lint.sh" 2>&1)"; then

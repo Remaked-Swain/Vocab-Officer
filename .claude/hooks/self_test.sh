@@ -32,6 +32,19 @@ for rule in "$HARNESS"/rules/*.md; do
   done < <(awk '/^---$/{n++; next} n==1 && /^  - "/{gsub(/^  - "|"$/, ""); print}' "$rule")
 done
 
+# Size limits keep loaded context small (see rules/harness.md before raising).
+expect_size() {
+  local size
+  size="$(wc -c < "$1" | tr -d ' ')"
+  [[ "$size" -le "$2" ]] || fail "$(basename "$1") is $size bytes, over its $2 limit: shorten or split it"
+}
+expect_size "$ROOT/CLAUDE.md" 6000
+for rule in "$HARNESS"/rules/*.md; do expect_size "$rule" 12000; done
+
+# Editing the fixed rule asks the user (an Edit rule covers every file tool).
+jq -e '.permissions.ask | index("Edit(.claude/rules/harness.md)")' \
+  "$HARNESS/settings.json" > /dev/null || fail "the fixed rule must stay behind an edit prompt"
+
 # Lint hook: silent for unrelated files, blocking when the lint fails.
 fake="$temp_dir/fake"
 mkdir -p "$fake/.claude/lint"
@@ -138,6 +151,18 @@ verdict "auditor" "Decision: approve"
 expect_status 2 gate "git commit -m lint-violation"
 grep -q 'no-foreach' "$temp_dir/out" || fail "commit-time lint did not report the rule"
 rm "$repo/Vocab/C.swift"
+
+# The fixed rule commits beside harness files only, even when approved.
+mkdir -p "$repo/.claude/rules"
+echo "rule" > "$repo/.claude/rules/harness.md"
+verdict "auditor" "Decision: approve"
+expect_status 2 gate "git commit -m fixed-rule-mixed"
+grep -q 'in its own PR' "$temp_dir/out" || fail "mixed fixed-rule commit was blocked for another reason"
+git -C "$repo" stash push -q -u -- Vocab
+verdict "auditor" "Decision: approve"
+expect_status 0 gate "git commit -m fixed-rule-alone"
+rm "$repo/.claude/rules/harness.md"
+git -C "$repo" stash pop -q > /dev/null
 
 # A detected commit fails closed when approval cannot be verified.
 expect_status 2 env CLAUDE_PROJECT_DIR="$temp_dir/not-a-repo" bash -c \

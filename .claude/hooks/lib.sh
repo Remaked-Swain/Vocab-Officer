@@ -4,6 +4,10 @@
 # Paths whose changes require Auditor approval before commit.
 VOCAB_GATED_PATHS='^(Vocab/|VocabIOS/|VocabTests/|Vocab\.xcodeproj/|script/|\.claude/|CLAUDE\.md$|\.gitignore$)'
 
+# The rule that governs all others, and the only paths it may change beside.
+VOCAB_FIXED_RULE='.claude/rules/harness.md'
+VOCAB_HARNESS_PATHS='^(\.claude/|CLAUDE\.md$)'
+
 vocab_root() {
   if [[ -n "${CLAUDE_PROJECT_DIR:-}" ]]; then
     printf '%s\n' "$CLAUDE_PROJECT_DIR"

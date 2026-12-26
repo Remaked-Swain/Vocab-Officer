@@ -63,6 +63,7 @@ one explicitly when a change affects its area without touching those paths.
 | Area design and contextual code rules | `.claude/rules/<area>.md` (`paths:` scoped) | auto-load + Auditor |
 | Objective, pattern-checkable bans | `.claude/lint/swift.rules` (+ `baselines/`) | lint on edit and on `git commit` |
 | Product, workflow, Git, privacy | this file | always loaded |
+| When any of these may change (fixed rule) | `.claude/rules/harness.md` | auto-load, edit prompt, commit gate |
 
 Rules hold current truth only. A failed approach worth not repeating goes in
 its area rule under `## Pitfalls` as one line with the commit hash.
