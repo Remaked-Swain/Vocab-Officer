@@ -16,9 +16,13 @@ states them for a model; change both together and bump the prompt version.
 
 - Accuracy first: a wrong origin or meaning is worse than none. Uncertain
   content is left out, never written with a disclaimer.
-- One strategy per word, the first that truly fits: well-established word
-  parts that lead to the meaning, else one concrete scene. A Korean sound
-  cue only when it is close to the real pronunciation.
+- At most one strategy per word, the first that truly works: well-established
+  word parts that lead to the meaning (형태/어원), else a cue in the word's
+  spelling or sound (연상 포인트), written `단서 → 뜻`. Cues in order: a
+  related word the learner knows, a loanword used in Korean, a fixed phrase,
+  a Korean sound close to the real pronunciation. Without one, leave both
+  sections out: a scene that only pictures the meaning is useless to someone
+  who forgot it (user decision, #80).
 - Several meanings that share a core image are linked by it in 한줄 기억.
   Only registered meanings are covered.
 - One short example per clearly different meaning, at most three, each
@@ -38,13 +42,17 @@ states them for a model; change both together and bump the prompt version.
   the reason until the deadline, then surfaces a readable Korean error.
   Transient provider errors use the bounded retry schedule in
   `MemoryAidRequestPolicy`.
-- The gate checks form, the single strategy and the headword in examples. It
-  cannot check facts: accuracy rests on the prompt, the writer and review.
+- The gate checks form, that the two strategies never appear together, that
+  an association has a cue before its `→`, and the headword in examples. It
+  cannot check facts or whether a cue works: that rests on the prompt, the
+  writer and review.
 - `MemoryAidQualityGate.parsed` reads stored aids and stays lenient, so aids
   from older rules remain readable.
 - Cache entries are keyed by prompt version; bump the version whenever prompt
   or gate semantics change. An older aid is then replaced on the next
-  generation and stays visible until that succeeds.
+  generation and stays visible until that succeeds. #80 kept version 5: the
+  aids with 형태/어원 meet its rules, and a bump would have marked them
+  outdated too. Its cue-less associations are replaced by a file import.
 - There is no manual regeneration: an aid is replaced only because the rules
   or the word's meanings changed, or by a file import (#73).
 - Retirement scrubs memory-aid caches and emits their tombstones.

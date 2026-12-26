@@ -126,7 +126,7 @@ final class MemoryAidServiceTests: XCTestCase {
         XCTAssertEqual(try MemoryAidQualityGate.accept(markdown, for: WordRecord(term: "construct")), markdown)
     }
 
-    func testQualityGateRejectsNewAidWithoutExactlyOneStrategy() {
+    func testQualityGateAcceptsAnAidWithoutAStrategyButNotWithBoth() throws {
         let word = WordRecord(term: "derive")
         let withoutStrategy = """
         ## 한줄 기억
@@ -137,11 +137,34 @@ final class MemoryAidServiceTests: XCTestCase {
         - KO: 나는 공부에서 힘을 얻는다.
         """
 
-        XCTAssertThrowsError(try MemoryAidQualityGate.accept(withoutStrategy, for: word)) {
-            XCTAssertEqual($0 as? MemoryAidRejection, .strategyCount)
-        }
+        XCTAssertEqual(try MemoryAidQualityGate.accept(withoutStrategy, for: word), withoutStrategy)
         XCTAssertThrowsError(try MemoryAidQualityGate.accept(Self.fiveSectionAid, for: word)) {
             XCTAssertEqual($0 as? MemoryAidRejection, .strategyCount)
+        }
+    }
+
+    func testQualityGateRequiresAnAssociationToLeadFromACueToTheMeaning() throws {
+        let word = WordRecord(term: "foe")
+        func aid(association: String) -> String {
+            """
+            ## 한줄 기억
+            - friend의 정반대편에 서 있는 사람이니 적
+
+            ## 연상 포인트
+            - \(association)
+
+            ## 예문
+            - EN: The two nations were once foes.
+            - KO: 두 나라는 한때 적이었다.
+            """
+        }
+        let withCue = aid(association: "friend or foe(아군이냐 적이냐) → 친구의 반대말, 적")
+
+        XCTAssertEqual(try MemoryAidQualityGate.accept(withCue, for: word), withCue)
+        for association in ["친구와 적이 마주 보고 선 전쟁터", "→ 친구의 반대말인 적", "friend or foe →"] {
+            XCTAssertThrowsError(try MemoryAidQualityGate.accept(aid(association: association), for: word), association) {
+                XCTAssertEqual($0 as? MemoryAidRejection, .associationMissesCue)
+            }
         }
     }
 
@@ -149,9 +172,6 @@ final class MemoryAidServiceTests: XCTestCase {
         let markdown = """
         ## 한줄 기억
         - 근원에서 결과를 끌어내는 그림
-
-        ## 연상 포인트
-        - 우물에서 두레박으로 물을 길어 올리는 장면
 
         ## 예문
         - EN: I get energy from study.
@@ -180,6 +200,7 @@ final class MemoryAidServiceTests: XCTestCase {
             ("be accustomed to", "She is accustomed to noise."),
             ("analysis", "Both analyses agree."),
             ("provide A with B", "The city provides residents with water."),
+            ("instead of O", "She drank tea instead of coffee."),
             ("take ~ for granted", "We took nothing; never take water for granted."),
             ("derive (from)", "The word derives its force here."),
             ("grey/gray", "The sky turned gray."),
