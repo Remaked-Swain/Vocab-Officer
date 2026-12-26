@@ -78,6 +78,7 @@ expect_status 0 gate "git commit -m reapproved"
 verdict "auditor" $'Decision: reject\nDecision: approve'
 expect_status 2 gate "git commit -m rejected"
 [[ "$(wc -l < "$repo/.git/claude-audit/log.tsv")" -eq 3 ]] || fail "audit log should hold three auditor verdicts"
+[[ "$(grep -c '^# .* t \(approve\|reject\)$' "$repo/.git/claude-audit/verdicts.md")" -eq 3 ]] || fail "verdict history should keep all three texts"
 
 # Hand-back reports leave last_assistant_message empty; read the transcript.
 transcript="$temp_dir/agent.jsonl"
@@ -175,5 +176,20 @@ jq -n --arg file "$repo/.claude/rules/swift.md" --arg trigger "$repo/Vocab/A.swi
   | CLAUDE_PROJECT_DIR="$repo" "$HARNESS/hooks/log_instructions.sh"
 row="$(tail -1 "$repo/.git/claude-metrics/instructions.tsv")"
 [[ "$row" == *$'\ts1\t.claude/rules/swift.md\tpath_glob_match\tVocab/A.swift' ]] || fail "instruction log row: $row"
+
+# A linked worktree logs repository-relative paths into the shared git
+# directory, whether the hook's root is the main checkout or the worktree.
+linked="$repo/.claude/worktrees/w"
+git -C "$repo" worktree add -q --detach "$linked"
+for hook_root in "$repo" "$linked"; do
+  jq -n --arg file "$linked/CLAUDE.md" --arg trigger "$linked/Vocab/A.swift" \
+    '{session_id:"s2", file_path:$file, load_reason:"path_glob_match", trigger_file_path:$trigger}' \
+    | CLAUDE_PROJECT_DIR="$hook_root" "$HARNESS/hooks/log_instructions.sh"
+done
+[[ "$(tail -2 "$repo/.git/claude-metrics/instructions.tsv" | cut -f2-5 | sort -u)" \
+  == $'s2\tCLAUDE.md\tpath_glob_match\tVocab/A.swift' ]] || fail "worktree instruction log rows"
+jq -n '{agent_type:"auditor", agent_id:"w", last_assistant_message:"Decision: reject"}' \
+  | CLAUDE_PROJECT_DIR="$linked" "$HARNESS/hooks/record_audit.sh"
+grep -q '^# .* w reject$' "$repo/.git/claude-audit/verdicts.md" || fail "worktree verdict missing from the shared history"
 
 echo "Harness self-test passed."

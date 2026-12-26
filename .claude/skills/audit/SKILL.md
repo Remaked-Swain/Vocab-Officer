@@ -21,5 +21,6 @@ paths is blocked until it matches. Finish every edit first.
    without re-review. Commit messages state the decision rationale (they
    replace separate decision records) and end with `Audit: approved`.
 
-Verdict history: `.git/claude-audit/log.tsv`; last verdict:
-`.git/claude-audit/last-verdict.md`.
+Under `.git/claude-audit/`: decisions in `log.tsv`, the last verdict in
+`last-verdict.md`, and every verdict's full text in `verdicts.md` (one file
+for all worktrees).
