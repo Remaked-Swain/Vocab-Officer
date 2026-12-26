@@ -32,12 +32,12 @@ Mac과 iPhone에서 학습을 이어 가기 위해 만든 개인용 제품입니
   등장하며, 최종 암기완료 데이터는 식별 정보를 지우고 삭제 정보만 남겨 동기화 과정의
   재등장을 방지합니다.
 - **AI 암기 도움**: 단어에서 뜻으로 이어지는 어원이나 연상 단서(확실할 때만), 뜻별 예문,
-  필요한 경우 비교를 제공합니다. Mac에서 Gemini로 만들거나 파일로 단어를 내보내 작성한 결과를 가져오고,
-  iPhone은 동기화된 내용을 학습 카드와 복습에서 보여 줍니다. 응답 품질 검증, 제한적
-  재시도, 모델 fallback, quota cooldown, 결과 캐시를 포함합니다.
+  필요한 경우 비교를 제공합니다. 앱 밖에서 Claude가 작성한 결과를 Mac에서 단어 등록과 함께
+  적용하거나 파일로 가져오고, 형식 검사를 통과한 것만 저장합니다. iPhone은 동기화된
+  내용을 학습 카드와 복습에서 보여 줍니다.
 - **로컬 우선 학습 연속성**: SwiftData를 기기별 오프라인 원본으로 사용하고 private
   CloudKit에서 레코드 단위로 조정합니다. iPhone은 이동 중 단어장·복습·테스트에
-  집중하고, OCR 등록과 대규모 편집, AI 설정은 Mac 중심으로 제공합니다.
+  집중하고, OCR 등록과 대규모 편집, 암기 도움 가져오기는 Mac 중심으로 제공합니다.
 - **네이티브 접근성**: 플랫폼별 SwiftUI 화면, 플립 카드, VoiceOver, macOS 키보드 중심
   테스트 흐름을 제공합니다.
 
@@ -67,11 +67,11 @@ flowchart LR
     APP --> DOMAIN[Pure Domain Policies]
     APP --> DATA[SwiftData]
     DATA <--> CLOUD[CloudKit Private DB]
-    APP --> AI[Gemini + Quality Gate]
+    APP --> GATE[Memory Aid Quality Gate]
 ```
 
 도메인 정책을 UI, 영속성, 외부 서비스와 분리한 Clean Architecture를 적용했습니다.
-동기화와 AI 요청은 UI 지연 경로에서 분리하고, 요약 상태와 캐시를 사용해 전체 학습
+동기화와 파일 처리는 UI 지연 경로에서 분리하고, 요약 상태와 캐시를 사용해 전체 학습
 이력의 반복 스캔을 피합니다. 프로젝트 계약은 [`CLAUDE.md`](CLAUDE.md), 영역별
 설계 규칙은 [`.claude/rules/`](.claude/rules/)에서 확인할 수 있습니다.
 
@@ -91,9 +91,8 @@ Vocab은 TestFlight로 iPhone(iOS 26+)과 Mac(macOS 26+)에 함께 배포됩니�
 - **iCloud 저장 공간 부족**: 공간이 부족하면 동기화가 중단되지만 이 기기에서는 계속 사용할
   수 있습니다. 변경 사항은 로컬에 안전하게 저장되며, 공간을 확보한 뒤 설정에서 동기화
   상태를 다시 확인하면 다른 기기로 반영됩니다. 유료 업그레이드를 요구하지 않습니다.
-- **AI 암기 도움**: 앱에는 개발자 Gemini 키가 들어 있지 않습니다. 본인의 Gemini API 키를
-  Mac 설정에 등록한 경우에만 새로 생성하며, 키는 해당 기기의 Keychain에만 저장됩니다.
-  저장되거나 가져온 암기 도움은 키 없이 볼 수 있습니다.
+- **AI 암기 도움**: 앱은 AI 서비스를 직접 호출하지 않으며 API 키가 필요 없습니다. Mac
+  설정에서 단어를 파일로 내보내고, 작성된 암기 도움을 가져올 수 있습니다.
 
 ## 실행하기
 
@@ -103,7 +102,6 @@ Vocab은 TestFlight로 iPhone(iOS 26+)과 Mac(macOS 26+)에 함께 배포됩니�
 - macOS 26+ 또는 iOS 26+
 - iCloud 동기화 사용 시 Apple Development Team과
   `iCloud.com.swainyun.Vocab` 컨테이너
-- AI 암기 도움 사용 시 Google AI Studio에서 발급한 Gemini API 키(선택)
 
 ```bash
 git clone git@github.com:Remaked-Swain/Vocab-Officer.git
@@ -120,10 +118,6 @@ xcodebuild -project Vocab.xcodeproj -scheme Vocab \
 iOS companion 타깃은 `VocabIOS`입니다. Xcode에서 개발 팀과 실기기를 선택해 실행할 수
 있습니다. CloudKit 전환은 계정, entitlement, 스키마, 기존 데이터 checkpoint가 모두
 검증된 경우에만 열리며, 준비되지 않았을 때는 로컬 저장소를 그대로 사용합니다.
-
-Gemini API 키는 앱의 **설정**에서 입력하며 Keychain에 저장됩니다. AI 기능은 선택
-사항이므로 키가 없어도 단어 등록, 학습 카드, 테스트와 로컬 저장 기능은 사용할 수
-있습니다.
 
 ## 저장소 구성
 
@@ -143,5 +137,5 @@ Gemini API 키는 앱의 **설정**에서 입력하며 Keychain에 저장됩니�
 단어장과 학습 이력은 로컬 SwiftData 저장소에 보관되며 저장소 파일, 사용자 단어는
 Git에 포함하지 않습니다. macOS 앱은 App Sandbox에서 실행되며, 샌드박스 이전 버전의
 데이터는 첫 실행 때 앱 컨테이너로 자동 이전됩니다. CloudKit 사용 시 사용자의 private
-database만 사용합니다. Gemini 무료 티어의 데이터 처리 정책은 Google 정책의 영향을 받으므로
-민감한 내용을 프롬프트에 넣지 않는 것을 권장합니다.
+database만 사용합니다. 암기 도움이나 교정을 위해 내보낸 파일에는 단어와 뜻이 들어 있으므로,
+외부 AI 서비스에 전달할 때는 해당 서비스의 데이터 처리 정책을 확인하세요.

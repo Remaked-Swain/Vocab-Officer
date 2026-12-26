@@ -1,4 +1,53 @@
+import SwiftData
 import SwiftUI
+
+/// Loading state of one word's stored aid, shared by both platforms' sheets.
+enum MemoryAidPhase {
+    case loading
+    case loaded(StoredMemoryAid?)
+    case failed(String)
+
+    var aid: StoredMemoryAid? {
+        guard case .loaded(let aid) = self else { return nil }
+        return aid
+    }
+
+    static func load(_ word: WordSummary, in container: ModelContainer) async -> MemoryAidPhase {
+        do {
+            return .loaded(try await MemoryAidReader.aid(for: word, in: container))
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+}
+
+/// What a sheet shows in place of the sections while there are none.
+struct MemoryAidPlaceholder: View {
+    let phase: MemoryAidPhase
+    /// How an aid for this word comes about on this platform.
+    let missingHint: String
+
+    var body: some View {
+        switch phase {
+        case .loading:
+            PageLoadingView()
+        case .loaded(nil):
+            ContentUnavailableView(
+                "아직 암기 도움이 없습니다",
+                systemImage: "sparkles",
+                description: Text(missingHint)
+            )
+        case .failed(let message):
+            ContentUnavailableView(
+                "암기 도움을 불러오지 못했습니다",
+                systemImage: "exclamationmark.triangle",
+                description: Text(message)
+            )
+        case .loaded:
+            EmptyView()
+        }
+    }
+}
 
 /// The sections an aid has, in reading order; absent sections leave no gap.
 struct MemoryAidContentView: View {

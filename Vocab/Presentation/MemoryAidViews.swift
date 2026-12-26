@@ -1,16 +1,15 @@
+import SwiftData
 import SwiftUI
 
+/// Opens the stored aid. The app never writes one itself: aids arrive with an
+/// intake correction or a file import.
 struct WordMemoryAidButton: View {
     let word: WordSummary
-
-    @Environment(\.modelContext) private var context
-    @State private var presentedWord: WordRecord?
+    @State private var isPresented = false
 
     var body: some View {
         Button {
-            // The sheet generates from the live record, so it is fetched only on
-            // demand instead of for every rendered row.
-            presentedWord = try? context.activeWord(id: word.id)
+            isPresented = true
         } label: {
             Image(systemName: "sparkles")
         }
@@ -18,42 +17,19 @@ struct WordMemoryAidButton: View {
         .controlSize(.small)
         .help("암기 도움 보기")
         .accessibilityLabel("\(word.term) 암기 도움 보기")
-        .sheet(item: $presentedWord) { word in
+        .sheet(isPresented: $isPresented) {
             WordMemoryAidSheet(word: word)
         }
     }
 }
 
 private struct WordMemoryAidSheet: View {
+    let word: WordSummary
+
     @Environment(\.modelContext) private var context
-    let word: WordRecord
-
-    @AppStorage("memoryAidModel") private var modelRawValue = MemoryAidModel.defaultModel.rawValue
+    @Environment(\.vocabStoreRevision) private var storeRevision
     @Environment(\.dismiss) private var dismiss
-    @State private var isLoading = false
-    @State private var result: WordMemoryAid?
-    @State private var errorMessage: String?
-    @State private var progressStage: MemoryAidProgressStage?
-    @State private var generationStartedAt: Date?
-    @State private var elapsedSeconds = 0
-
-    private var shouldShowProgress: Bool {
-        isLoading && progressStage != nil
-    }
-
-    private var selectedModel: MemoryAidModel {
-        MemoryAidModel.resolve(storedRawValue: modelRawValue)
-    }
-
-    private var renderedMarkdown: AttributedString? {
-        guard let markdown = result?.markdown else { return nil }
-        return try? AttributedString(markdown: markdown)
-    }
-
-    private var parsedAid: MemoryAidQualityGate.ParsedMemoryAid? {
-        guard let markdown = result?.markdown else { return nil }
-        return MemoryAidQualityGate.parsed(markdown)
-    }
+    @State private var phase = MemoryAidPhase.loading
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -63,7 +39,7 @@ private struct WordMemoryAidSheet: View {
                         .font(.title.weight(.semibold))
                     Text(word.term)
                         .font(.title2.weight(.bold))
-                    Text(word.meaningsDisplayText)
+                    Text(word.meaningsText)
                         .font(.body)
                         .foregroundStyle(.secondary)
                 }
@@ -72,162 +48,37 @@ private struct WordMemoryAidSheet: View {
                     .controlSize(.large)
             }
 
-            FeedbackPanel(items: feedbackItems)
+            if let aid = phase.aid {
+                FeedbackPanel(items: [
+                    FeedbackItem(
+                        text: "저장된 암기 도움 · \(aid.author) · \(aid.writtenAt.formatted(date: .omitted, time: .standard))",
+                        systemImage: "checkmark.circle",
+                        color: .green
+                    )
+                ])
                 .accessibilityLabel("암기 도움 상태 안내")
+            }
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if shouldShowProgress, let progressStage {
-                        MemoryAidGenerationProgressView(stage: progressStage, elapsedSeconds: elapsedSeconds)
-                    }
-                    if let parsedAid {
-                        MemoryAidContentView(aid: parsedAid)
-                    } else if let renderedMarkdown {
-                        Text(renderedMarkdown)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else if !shouldShowProgress {
-                        ContentUnavailableView(
-                            "아직 생성된 암기 도움이 없습니다",
-                            systemImage: "sparkles.rectangle.stack"
-                        )
-                    }
+                if let aid = phase.aid {
+                    MemoryAidContentView(aid: aid.content)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxHeight: .infinity)
-
-            Text("모델: \(selectedModel.displayName)")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            .overlay {
+                MemoryAidPlaceholder(
+                    phase: phase,
+                    missingHint: "단어 등록 때 Claude 교정 결과를 적용하거나, 설정에서 암기 도움 파일을 가져오면 표시됩니다."
+                )
+            }
         }
         .padding(28)
         .frame(minWidth: 560, minHeight: 520)
-        .task {
-            if result == nil, !isLoading {
-                // Kept on screen if replacing an aid from older rules fails.
-                result = try? MemoryAidService(context: context).storedAid(for: word)
-                await generate()
-            }
+        // Reloads when an import brings the aid while the sheet is open.
+        .task(id: storeRevision) {
+            let loaded = await MemoryAidPhase.load(word, in: context.container)
+            guard !Task.isCancelled else { return }
+            phase = loaded
         }
-        .task(id: shouldShowProgress) {
-            guard shouldShowProgress else { return }
-            while !Task.isCancelled, shouldShowProgress {
-                updateElapsedSeconds()
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
-    }
-
-    private var feedbackItems: [FeedbackItem] {
-        if let errorMessage {
-            return [
-                FeedbackItem(
-                    text: errorMessage,
-                    systemImage: "exclamationmark.triangle",
-                    color: .red
-                )
-            ]
-        }
-
-        var items = [
-            FeedbackItem(
-                text: "Gemini 무료 티어에서는 요청 내용이 제품 개선에 사용될 수 있습니다. 민감한 정보는 보내지 마세요.",
-                systemImage: "info.circle",
-                color: .secondary
-            )
-        ]
-
-        if let result {
-            items.insert(
-                FeedbackItem(
-                    text: sourceMessage(for: result),
-                    systemImage: "checkmark.circle",
-                    color: .green
-                ),
-                at: 0
-            )
-        }
-
-        return items
-    }
-
-    private func generate() async {
-        guard !isLoading else { return }
-        isLoading = true
-        errorMessage = nil
-        progressStage = .preparing
-        generationStartedAt = .now
-        elapsedSeconds = 0
-        defer {
-            isLoading = false
-            progressStage = nil
-            generationStartedAt = nil
-            elapsedSeconds = 0
-        }
-
-        do {
-            result = try await MemoryAidService(context: context).generate(
-                for: word,
-                model: selectedModel
-            ) { stage in
-                progressStage = stage
-                updateElapsedSeconds()
-            }
-        } catch {
-            errorMessage = MemoryAidError.userFacingMessage(for: error)
-        }
-    }
-
-    private func sourceMessage(for result: WordMemoryAid) -> String {
-        let prefix = result.source == .cached ? "저장된 암기 도움" : "새로 생성한 암기 도움"
-        return "\(prefix) · \(result.authorName) · \(result.generatedAt.formatted(date: .omitted, time: .standard))"
-    }
-
-    private func updateElapsedSeconds() {
-        guard let generationStartedAt else {
-            elapsedSeconds = 0
-            return
-        }
-        elapsedSeconds = max(0, Int(Date().timeIntervalSince(generationStartedAt)))
-    }
-}
-
-private struct MemoryAidGenerationProgressView: View {
-    let stage: MemoryAidProgressStage
-    let elapsedSeconds: Int
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                ProgressView()
-                    .controlSize(.regular)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(stage.title)
-                        .font(.headline.weight(.semibold))
-                    Text("경과 \(elapsedSeconds)초")
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-            }
-
-            Text(stage.detail)
-                .font(.body)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color.accentColor.opacity(0.08))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.accentColor.opacity(0.16), lineWidth: 1)
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(stage.title), 경과 \(elapsedSeconds)초, \(stage.detail)")
     }
 }

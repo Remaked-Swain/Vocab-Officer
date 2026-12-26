@@ -81,7 +81,7 @@ final class MemoryAidTransferTests: XCTestCase {
         let stored = try ModelContext(container).fetch(FetchDescriptor<MemoryAidCacheRecord>())
         XCTAssertEqual(stored.map(\.wordID), [derive.id])
         XCTAssertEqual(stored.first?.modelRaw, author)
-        XCTAssertEqual(stored.first?.promptVersion, MemoryAidPromptBuilder.version)
+        XCTAssertEqual(stored.first?.promptVersion, MemoryAidQualityGate.rulesVersion)
     }
 
     func testImportReplacesTheExistingAidInPlaceAndRepeatingItAddsNothing() async throws {
@@ -127,7 +127,7 @@ final class MemoryAidTransferTests: XCTestCase {
         }
     }
 
-    func testImportedAidIsMarkedReadableAndUsedWithoutAKeyOrRequest() async throws {
+    func testImportedAidIsMarkedAndReadableWithItsAuthor() async throws {
         let container = try VocabModelContainerFactory.makeInMemoryContainer()
         let context = ModelContext(container)
         let word = makeWord("derive", meanings: ["끌어내다"], priority: 1, in: context)
@@ -143,12 +143,7 @@ final class MemoryAidTransferTests: XCTestCase {
         XCTAssertNil(waiting)
         let imported = try await MemoryAidReader.aid(for: candidates[1], in: container)
         XCTAssertEqual(imported?.content.hook, "근원에서 결과를 끌어내는 그림")
-
-        let keyStore = GeminiAPIKeyStore(service: "com.swainyun.Vocab.tests.\(UUID().uuidString)")
-        let result = try await MemoryAidService(context: ModelContext(container), apiKeyStore: keyStore)
-            .generate(for: word, model: .defaultModel)
-        XCTAssertEqual(result.source, .cached)
-        XCTAssertEqual(result.authorName, author)
+        XCTAssertEqual(imported?.author, author)
     }
 
     // MARK: Fixtures
@@ -187,12 +182,12 @@ final class MemoryAidTransferTests: XCTestCase {
     @discardableResult
     private func insertAid(
         for word: WordRecord,
-        version: Int = MemoryAidPromptBuilder.version,
+        version: Int = MemoryAidQualityGate.rulesVersion,
         in context: ModelContext
     ) -> MemoryAidCacheRecord {
         let record = MemoryAidCacheRecord(
             wordID: word.id,
-            modelRaw: MemoryAidModel.defaultModel.rawValue,
+            modelRaw: "previous-author",
             promptVersion: version,
             contentSignature: MemoryAidQualityGate.contentSignature(for: word),
             markdown: "이전 내용"

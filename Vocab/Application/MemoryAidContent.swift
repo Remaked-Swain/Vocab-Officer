@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-/// Why a new aid was not accepted, phrased for the repair prompt.
+/// Why a new aid was not accepted, phrased as an instruction to its writer.
 enum MemoryAidRejection: Error, Equatable {
     case malformed
     case strategyCount
@@ -285,15 +285,17 @@ struct MemoryAidWriter {
 /// A stored aid prepared for display.
 struct StoredMemoryAid: Equatable, Sendable {
     let content: MemoryAidQualityGate.ParsedMemoryAid
+    /// The model identifier the aid was stored with.
+    let author: String
     let writtenAt: Date
 }
 
-/// Reads stored aids on both platforms. It needs no key and no network: the
-/// Mac writes aids and the private CloudKit store carries them to the iPhone.
+/// Reads stored aids on both platforms, without any request: the Mac stores
+/// aids and the private CloudKit store carries them to the iPhone.
 enum MemoryAidReader {
-    /// The newest readable aid for exactly these meanings, whatever model or
-    /// prompt version wrote it, so an older one shows until it is replaced (#72).
-    static func newestRecord(
+    /// The newest readable aid for exactly these meanings, whatever author or
+    /// rules version it has, so an older one shows until it is replaced (#72).
+    private static func newestRecord(
         wordID: UUID,
         signature: String,
         in context: ModelContext
@@ -315,7 +317,7 @@ enum MemoryAidReader {
             in: ModelContext(container)
         )
         guard let record, let content = MemoryAidQualityGate.parsed(record.markdown) else { return nil }
-        return StoredMemoryAid(content: content, writtenAt: record.generatedAt)
+        return StoredMemoryAid(content: content, author: record.modelRaw, writtenAt: record.generatedAt)
     }
 }
 

@@ -197,7 +197,7 @@ struct WordFlipCard<Accessory: View>: View {
 extension WordSummary {
     /// Read-only status for the Mac, where aids are prepared, not studied.
     var memoryAidStatusText: String {
-        hasMemoryAid ? "암기 도움 있음" : "암기 도움 수집 대기 중"
+        hasMemoryAid ? "암기 도움 있음" : "암기 도움 없음"
     }
 }
 

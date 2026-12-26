@@ -35,11 +35,10 @@ printed words that no line has.
 
 ## 3. Write aids
 
-Read both each time: `.claude/rules/memory-aid.md` (Content) for what an aid
-says, and `rules` in `Vocab/Application/MemoryAidService.swift` for its exact
-Markdown ("Output format": headings, order, EN/KO pairs, longest line). The
-app refuses any other form, and lines too short to say anything: under 8
-characters, or 12 for an English example.
+Read `.claude/rules/memory-aid.md` each time: Content for what an aid says,
+and Output Format for its exact Markdown. The app refuses any other form, and
+lines too short to say anything: under 8 characters, or 12 for an English
+example.
 
 - An existing word's aid covers the row's meanings and the stored ones. When
   `hasMemoryAid` is true and the word gains no meaning, it needs none.
