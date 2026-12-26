@@ -40,5 +40,5 @@ Never duplicate a rule across places; prose may point at a lint id.
 Then use the `audit` skill. Report what was placed where, e.g.:
 
 > "Ban GCD/Swift Concurrency mixing; avoid NSLock control outside actors" →
-> lint `legacy-concurrency` (frozen baseline) + `.claude/rules/swift.md`
+> lint `legacy-concurrency` + `.claude/rules/swift.md`
 > Concurrency bullets.

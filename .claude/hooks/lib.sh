@@ -16,6 +16,12 @@ vocab_audit_dir() {
   printf '%s/claude-audit\n' "$(git -C "$1" rev-parse --absolute-git-dir)"
 }
 
+# Local records kept for later measurement. They live in the repository's shared
+# git directory, because a worktree's own one is deleted with the worktree.
+vocab_shared_dir() {
+  printf '%s/%s\n' "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)" "$2"
+}
+
 # Paths that differ from HEAD (staged, unstaged or untracked), one per line.
 vocab_changed_paths() {
   local root="$1"

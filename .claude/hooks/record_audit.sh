@@ -52,5 +52,11 @@ else
   rm -f "$dir/approved"
 fi
 printf '%s\n' "$message" > "$dir/last-verdict.md"
-printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  "$(jq -r '.agent_id // "-"' <<< "$input")" "${decision:-none}" "$fingerprint" >> "$dir/log.tsv"
+timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+agent="$(jq -r '.agent_id // "-"' <<< "$input")"
+printf '%s\t%s\t%s\t%s\n' "$timestamp" "$agent" "${decision:-none}" "$fingerprint" >> "$dir/log.tsv"
+# Transcripts expire, so keep every verdict's text: rejection reasons show
+# whether a rule was missing or ignored.
+history_dir="$(vocab_shared_dir "$root" claude-audit)"
+mkdir -p "$history_dir"
+printf '# %s %s %s\n\n%s\n\n' "$timestamp" "$agent" "${decision:-none}" "$message" >> "$history_dir/verdicts.md"

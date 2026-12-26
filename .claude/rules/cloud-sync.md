@@ -180,11 +180,10 @@ warning. The probe record type must exist in the Production schema.
 
 ## Open Items
 
-- Per-record mirroring is code-level approved; real-device propagation is
-  unverified (Mac edit → iPhone, iPhone test → Mac attempts/review, meaning
-  edit, tombstones before destructive deletes). Real CloudKit open/close is
-  opt-in via `VOCAB_RUN_CLOUDKIT_INTEGRATION=1`. Sync is now the default
-  (#21); the two-device propagation check is #21's remaining acceptance step.
+- The user confirmed on real devices that the Mac library reaches the iPhone
+  and iPhone tests reach the Mac (#21). Still unverified there: meaning edits,
+  tombstones before destructive deletes, and changes made offline. Real
+  CloudKit open/close is opt-in via `VOCAB_RUN_CLOUDKIT_INTEGRATION=1`.
 - History-based import reconciliation is test-verified only against local
   saves. Still unverified on real devices: that CloudKit import transactions
   appear in history as expected, and how much history CloudKit retains
