@@ -405,8 +405,11 @@ final class LearningCoordinator {
         try registerWordsWithSummary(drafts, date: date).words
     }
 
+    /// `memoryAids`, keyed by normalized headword, are stored in the same save.
+    /// An aid that does not cover the word's merged meanings is left out.
     func registerWordsWithSummary(
         _ drafts: [WordDraft],
+        memoryAids: [String: DraftMemoryAid] = [:],
         date: Date = .now
     ) throws -> VocabularyRegistrationResult {
         try requireLearningFactWriting()
@@ -474,6 +477,7 @@ final class LearningCoordinator {
                 savedWords.append(word)
             }
         }
+        let memoryAidCount = try storeMemoryAids(memoryAids, for: savedWords, at: date)
         try saveAndNotifyChange()
         invalidateSessionCandidateCache()
         let matchedExistingHeadwordCount = uniqueInputHeadwords.intersection(existingNormalizedTerms).count
@@ -483,8 +487,27 @@ final class LearningCoordinator {
             createdHeadwordCount: uniqueInputHeadwords.count - matchedExistingHeadwordCount,
             matchedExistingHeadwordCount: matchedExistingHeadwordCount,
             duplicateInputRowCount: prepared.count - uniqueInputHeadwords.count,
-            meaningsAddedToExistingHeadwords: meaningsAddedToExistingHeadwords
+            meaningsAddedToExistingHeadwords: meaningsAddedToExistingHeadwords,
+            memoryAidCount: memoryAidCount
         )
+    }
+
+    private func storeMemoryAids(
+        _ aids: [String: DraftMemoryAid],
+        for words: [WordRecord],
+        at date: Date
+    ) throws -> Int {
+        let matches = words.compactMap { word -> (word: WordRecord, aid: DraftMemoryAid)? in
+            guard let aid = aids[word.normalizedTerm],
+                  aid.covers(word.activeMeanings.map(\.text)) else { return nil }
+            return (word, aid)
+        }
+        guard !matches.isEmpty else { return 0 }
+        var writer = try MemoryAidWriter(context: context, wordIDs: matches.map(\.word.id))
+        for match in matches {
+            writer.store(match.aid.markdown, by: match.aid.author, for: match.word, at: date)
+        }
+        return matches.count
     }
 
     func generateSession(mode: SessionMode, direction: PracticeDirection, setID: UUID? = nil, date: Date = .now, format: QuestionFormat = .typed) throws -> (TestSessionRecord, [SessionQuestion]) {
