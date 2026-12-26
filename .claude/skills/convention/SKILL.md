@@ -3,6 +3,9 @@ name: convention
 description: Add, change or remove a Vocab convention (coding style, lint ban, architecture boundary, Git/PR/issue process) from a natural-language instruction, placing each part where it is loaded and enforced.
 ---
 
+Read `.claude/rules/harness.md` first: it decides whether the change is
+allowed and what it needs. This skill decides where it goes.
+
 ## 1. Split the instruction
 
 One instruction often has several parts. For each part decide:

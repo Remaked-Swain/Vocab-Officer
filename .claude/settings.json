@@ -19,7 +19,8 @@
     "ask": [
       "Bash(./script/build_and_run.sh:*)",
       "Bash(script/build_and_run.sh:*)",
-      "Bash(.claude/skills/verify/select.sh --final:*)"
+      "Bash(.claude/skills/verify/select.sh --final:*)",
+      "Edit(.claude/rules/harness.md)"
     ],
     "deny": [
       "Edit(.git/claude-audit/**)",
