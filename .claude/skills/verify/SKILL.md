@@ -15,4 +15,4 @@ description: Select and run the smallest meaningful Vocab verification for the c
 - Broaden beyond the plan when persistence, shared contracts, project
   settings or release acceptance demand it, and say why.
 - Performance-sensitive changes also run `script/measure_intake_performance.sh`
-  at stage end (Release, see `.claude/rules/intake-ocr.md`).
+  at stage end (Release, see `.claude/rules/learning-policy.md`).

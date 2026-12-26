@@ -5,19 +5,16 @@ paths:
   - "Vocab/Application/VocabularyIntake.swift"
   - "Vocab/Application/VocabRecordScrubbing.swift"
   - "Vocab/Application/WordLibrarySearch.swift"
-  - "Vocab/Application/VocabLibraryReadModel.swift"
   - "Vocab/Presentation/TestViews.swift"
-  - "Vocab/Presentation/FeedbackPanel.swift"
-  - "Vocab/Presentation/LibraryViews.swift"
-  - "Vocab/Presentation/MasteredView.swift"
-  - "Vocab/Presentation/Shared/**"
-  - "VocabIOS/Presentation/**"
   - "VocabTests/Domain/**"
   - "VocabTests/Application/LearningCoordinatorTests.swift"
-  - "VocabTests/Application/VocabLibraryReadModelTests.swift"
+  - "script/measure_intake_performance.sh"
 ---
 
 # Learning Policy
+
+How pages show this policy is in `presentation.md`; intake timing advice is in
+`intake-schedule.md`.
 
 ## Vocabulary
 
@@ -72,20 +69,6 @@ paths:
   nonblank core meanings (else any nonblank active meaning) in UUID order,
   indexed by a stable hash of session and word IDs, so sessions rotate
   across every meaning without persisted state or attempt scans.
-- On both platforms the runner pins `TestActionBar` in the bottom safe-area
-  inset, so it never scrolls out of view: 모름/제출 before judgement, then in
-  the same place the feedback (result, headword for Korean→English, all
-  meanings, a rejected typed answer; `unknown` is an immediate failure) with
-  the countdown and 다음. It moves on after `TestAutoAdvancePolicy`'s fixed
-  delay (correct 0.8 s, incorrect/unknown 4 s) or at once on Return/다음,
-  and has no correction controls. The countdown stops (manual 다음 only)
-  under VoiceOver or while the window/scene is inactive; Reduce Motion or
-  Low Power Mode shows static text instead of the animated bar. The answer
-  review pins its 검토 완료 bar the same way. (User decisions, #51.)
-- The answer review changes a judgement by tap only on iOS, so a drag that
-  starts on the control scrolls the list and never alters a result: no
-  segmented `Picker` or `Button` there. macOS keeps the segmented `Picker`.
-  (User decision, #71.)
 - A test is one unit: answers stay in memory (`PendingSessionAnswer`) until
   the end-of-test review, where every answer (misses first) can be
   corrected, then `completeSession(_:answers:date:)` saves all attempts and
@@ -133,74 +116,16 @@ paths:
   soft-delete, emit tombstones for every identifying record type, keep only an
   unlinkable daily count. Report delay after 200 ms without blocking UI.
   Bound: `O(W + I + S + M + A)`.
-- Intake advice (`IntakeSchedulePolicy`, pure; macOS intake page only,
-  never blocks registration): interval = ⌈last intake day's words × 5 ÷
-  recent daily questions⌉ (≥ 1 day; questions = words per completed
-  session summed over up to 7 days, none stamped after now); the nearest
-  target exam day on or after today sets the final intake day at D-21.
-  Intake is advised closed only after that day; before it, a recommended
-  day past it marks the batch added by then as the last. Backlog: the
-  Review sessions that answer every due maintenance check are counted by
-  replaying `reviewReservedQuestions` (at most; at least ⌈due ÷ ceiling⌉
-  when spare slots fill to the ceiling, shown as a range). It is a backlog
-  when the most sessions take more than 2 days at the recent daily
-  session pace (more than 20 due without a pace). A backlog shows that
-  session range and pushes the recommended day to at least today + those
-  days.
-  Maintenance intervals and the mastery bar are never relaxed to make room
-  for intake: a false mastery retires a word irreversibly before the exam,
-  while a strict one costs a check or two (#67). Target exam days live in this
-  Mac's defaults (`TargetExamDays`), not SwiftData/CloudKit, because only
-  the macOS intake page reads them; past days drop on the next add.
-  Inputs come from bounded fetches (`IntakeScheduleReadModel.swift`, kept
-  out of the iOS target list).
-- Learning cards group by registration day and toggle headword/meanings
-  without changing progress. Both card grids are adaptive (min 210 pt,
-  16 pt spacing) and carry accessibility labels.
-- Review cards (`ReviewCardGrid`, user decisions, #74) ask for recall first:
-  meanings start hidden, a tap shows or hides one card's, and "뜻 모두 보기"
-  covers all of them. This is display state only (`MeaningRevealState`): it
-  never records progress and is not stored. Shown meanings are never
-  truncated, the memory aid button appears only beside a shown meaning, and
-  cards in one row share the row's height. Priority shows as sections
-  (`ReviewPriorityGroup`: 3 and above, 2, 1) and "2일 전 틀림 · 실패 2회"
-  in Seoul days, never as badges.
 
-## Shared Presentation
+## Performance Acceptance
 
-- `Vocab/Presentation/Shared/` compiles into both targets (iOS lists each
-  file in the project); macOS and iOS compose its cards, test components and
-  display mappings instead of duplicating them. It holds display only.
-- Review lists on both platforms come from `ReviewCandidateList`: active,
-  nondeleted words with positive priority, by priority, failure checks, then
-  oldest presentation. Registration-day grouping is rebuilt per library
-  change, never per render.
-- Library pages (learning cards, review, 장기정착, 단어장, 학습 기록) never
-  `@Query` the library. They render `Sendable` snapshots built by
-  `VocabLibraryReadModel` on a fresh background context and reload in
-  `task(id:)` on `vocabStoreRevision`, which the root bumps on every save or
-  import (`PageReloadPolicy` coalesces bursts). 단어장 and 학습 기록 load in
-  pages; an action that needs the live record fetches it by ID on demand.
-- iOS tabs mirror the Mac learning section (테스트, 학습 카드, 복습) in name,
-  symbol and order; page titles come from the navigation item name.
-- A finished test shows a completion summary before closing; the tally is
-  display-only and never feeds grading. It also shows how many tests of any
-  type were completed that `Asia/Seoul` day (reset at 00:00), derived from
-  `completedAt` rather than a stored counter; unfinished tests do not count,
-  and a failed count hides the card without blocking completion.
-- Each page has exactly one scroll container; put headers and status panels
-  inside the List (a Section) or in a safe-area inset, never in a VStack
-  above it. Exception (user decision, #49): the macOS intake page scrolls
-  as a whole so small windows reach every section, and holds only
-  fixed-height inner scroll areas (intake editor, manual-entry table, OCR
-  review list past five rows, correction list). Prominent (`borderedProminent`) buttons are text-only on both
-  platforms.
+Release build, fixture of 10,000 words × ~3 meanings, 200,000 attempts,
+10,000 corrections (`script/measure_intake_performance.sh`). Paste targets
+are in `intake-ocr.md`.
 
-## Pitfalls
-
-- 장기정착 (a GroupBox above a long List in a VStack) shifted the whole Mac
-  window content, sidebar included, upward; removing `navigationSubtitle`
-  did not fix it (bab9067). The cause is unconfirmed, so keep one scroll
-  container per page.
-- SF Symbols inside prominent buttons took the accent fill color (iOS List
-  rows, Mac) and were invisible while enabled (7bb9e2a).
+| Operation | Target |
+| --- | ---: |
+| Automatic judgement + state update | p95 ≤ 50 ms |
+| Manual correction recomputation | p95 ≤ 150 ms |
+| Retirement / deletion | ≤ 3 s |
+| Main-thread block during interaction | none > 100 ms |

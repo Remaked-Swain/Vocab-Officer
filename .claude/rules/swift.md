@@ -16,9 +16,9 @@ contextual rules below.
   meaningful, for conditional UI, or a scoped transform. Never convert
   mechanically. `switch` for enums and three or more exclusive cases.
 - `for-in` for side effects, mutation, throwing/async work, `break`/`continue`.
-  `map`/`compactMap`/`filter`/`reduce` only for value transformation. No
-  `forEach`. Build keyed lookups instead of repeated linear scans in rendering
-  and hot paths.
+  `map`/`compactMap`/`filter`/`reduce` only for value transformation.
+  Build keyed lookups instead of repeated linear scans in rendering and hot
+  paths.
 
 ## Naming And API Shape
 
@@ -29,8 +29,7 @@ contextual rules below.
 
 ## Safety And Errors
 
-- Production code: no `try!`, `as!`, `preconditionFailure`. `fatalError` only
-  when bootstrap cannot build even an error UI, marked
+- `fatalError` only when bootstrap cannot build even an error UI, marked
   `swift-style: allow(fatalError)` with a rationale and Auditor approval.
 - Typed errors and explicit fallbacks; user-facing messages are readable
   Korean or intentional English, never raw codes.
@@ -39,9 +38,8 @@ contextual rules below.
 
 ## Concurrency And UI
 
-- Modern Swift Concurrency only. No `DispatchQueue`, `DispatchGroup`,
-  `DispatchSemaphore`, `NSLock`/unfair locks (lint `legacy-concurrency`, no
-  baseline); isolate mutable state in actors.
+- Modern Swift Concurrency only, no GCD or locks (lint `legacy-concurrency`,
+  no baseline); isolate mutable state in actors.
 - Replacements: shared state reached asynchronously → an actor (or the
   owning `@MainActor` type); a short critical section that must stay
   synchronous → `Mutex` (Synchronization); callback or delegate APIs → an

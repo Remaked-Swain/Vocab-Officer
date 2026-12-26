@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release performance acceptance (targets: .claude/rules/intake-ocr.md).
+# Release performance acceptance (targets: .claude/rules/learning-policy.md).
 #   measure_intake_performance.sh             run the suite
 #   measure_intake_performance.sh --list      print the selected tests
 #   measure_intake_performance.sh --self-test check discovery and result parsing
