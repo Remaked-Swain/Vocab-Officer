@@ -566,8 +566,8 @@ struct AnswerComparisonView: View {
 struct TestCompletionView: View {
     let modeTitle: String
     let tally: TestSessionTally
-    /// Includes the test just finished; nil hides the card when the count is unavailable.
-    let completedTodayCount: Int?
+    /// Includes the test just finished; nil hides the card when the counts are unavailable.
+    let dailyProgress: [DailyTestProgress]?
     let onClose: () -> Void
 
     var body: some View {
@@ -609,8 +609,8 @@ struct TestCompletionView: View {
                         .accessibilityElement(children: .combine)
                     }
                 }
-                if let completedTodayCount {
-                    completedTodayCard(count: completedTodayCount)
+                if let dailyProgress {
+                    DailyTestProgressCard(progress: dailyProgress)
                 }
             }
             .frame(maxWidth: 420)
@@ -628,21 +628,103 @@ struct TestCompletionView: View {
         .padding(32)
         .frame(maxWidth: .infinity)
     }
+}
 
-    private func completedTodayCard(count: Int) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "calendar")
-                .foregroundStyle(.tint)
-            Text("오늘 수행한 테스트")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            Text("\(count)회")
-                .font(.title2.monospacedDigit().weight(.semibold))
+/// Today's tests per mode against the daily minimum and recommended counts.
+private struct DailyTestProgressCard: View {
+    let progress: [DailyTestProgress]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "calendar")
+                    .foregroundStyle(.tint)
+                Text("오늘 수행한 테스트")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(progress, id: \.mode) { DailyTestProgressRow(progress: $0) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: VocabMetrics.panelCornerRadius, style: .continuous))
+    }
+}
+
+private struct DailyTestProgressRow: View {
+    let progress: DailyTestProgress
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(progress.mode.shortTitle)
+                    .font(.callout.weight(.semibold))
+                Label(progress.statusTitle, systemImage: progress.level.systemImage)
+                    .font(.caption)
+                    .labelIconToTitleSpacing(4)
+                    .foregroundStyle(progress.level.tint)
+                Spacer(minLength: 8)
+                Text("\(progress.completedCount)회")
+                    .font(.title3.monospacedDigit().weight(.semibold))
+            }
+            if progress.level != .untargeted {
+                DailyTestProgressBar(progress: progress)
+                Text(progress.target.title)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
         .accessibilityElement(children: .combine)
     }
+}
+
+/// Fills toward the recommended count, with a mark at the minimum. Tests past
+/// the recommended count keep the bar full; the number beside it shows them.
+private struct DailyTestProgressBar: View {
+    let progress: DailyTestProgress
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(.quaternary)
+                    .frame(height: 8)
+                Capsule()
+                    .fill(progress.level.tint)
+                    .frame(width: geometry.size.width * fraction(of: progress.completedCount), height: 8)
+                mark(at: progress.target.minimum, in: geometry.size.width)
+                mark(at: progress.target.recommended, in: geometry.size.width)
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: 14)
+        .accessibilityHidden(true)
+    }
+
+    private func mark(at count: Int, in width: CGFloat) -> some View {
+        let markWidth: CGFloat = 2
+        return Rectangle()
+            .fill(.primary)
+            .frame(width: markWidth)
+            .offset(x: (width - markWidth) * fraction(of: count))
+    }
+
+    private func fraction(of count: Int) -> CGFloat {
+        guard progress.target.recommended > 0 else { return 0 }
+        return min(1, CGFloat(count) / CGFloat(progress.target.recommended))
+    }
+}
+
+#Preview("테스트 완료") {
+    TestCompletionView(
+        modeTitle: "복습",
+        tally: TestSessionTally(),
+        dailyProgress: [
+            DailyTestProgress(mode: .today, completedCount: 5, target: DailyTestTarget(minimum: 5, recommended: 5)),
+            DailyTestProgress(mode: .review, completedCount: 7, target: DailyTestTarget(minimum: 7, recommended: 8)),
+            DailyTestProgress(mode: .mixed, completedCount: 0, target: DailyTestTarget(minimum: 1, recommended: 1))
+        ],
+        onClose: {}
+    )
 }

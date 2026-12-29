@@ -57,6 +57,10 @@ How pages show this policy is in `presentation.md`; intake timing advice is in
   same Seoul day while an eligible unseen word remains; quotas select only at
   the library's current minimum presentation count. Future-dated words are
   excluded.
+- Daily targets (`DailyTestTargetPolicy`, user decisions, #91; display only),
+  minimum/recommended of Today, Review, Mixed: 5/5, 7/8, 1/1 on a day with
+  50 or more new words, else 0/0, 11/12, 2/2. Review is limited to
+  max(2, ⌈review candidates ÷ 10⌉) and Mixed takes what the limit cuts.
 - Generation uses presentation summaries and cached candidate pools, never
   full attempt-history scans.
 

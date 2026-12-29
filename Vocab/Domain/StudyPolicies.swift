@@ -105,6 +105,72 @@ public struct AnswerJudge: Sendable {
         return previous[right.count]
     }
 }
+
+/// How many tests of one mode a day asks for.
+public struct DailyTestTarget: Equatable, Sendable {
+    public let minimum: Int
+    public let recommended: Int
+}
+
+public struct DailyTestProgress: Equatable, Sendable {
+    public enum Level: Equatable, Sendable {
+        /// The day asks for no test of this mode.
+        case untargeted
+        case belowMinimum
+        case minimumReached
+        case recommendedReached
+    }
+
+    public let mode: TestMode
+    public let completedCount: Int
+    public let target: DailyTestTarget
+
+    public var level: Level {
+        if target.recommended == 0 { return .untargeted }
+        if completedCount >= target.recommended { return .recommendedReached }
+        return completedCount >= target.minimum ? .minimumReached : .belowMinimum
+    }
+}
+
+/// The user's daily plan: 100 new words every four days, 13 tests at least
+/// and 14 recommended, split by mode (#91).
+public struct DailyTestTargetPolicy: Sendable {
+    /// Fewer new words than this (a few added by hand) do not make an intake day.
+    public static let intakeDayWordCount = 50
+    private static let reviewCandidatesPerTest = 10
+    private static let reviewLimitFloor = 2
+
+    public init() {}
+
+    public func target(for mode: TestMode, newWordCount: Int, reviewCandidateCount: Int) -> DailyTestTarget {
+        let isIntakeDay = newWordCount >= Self.intakeDayWordCount
+        let review = isIntakeDay
+            ? DailyTestTarget(minimum: 7, recommended: 8)
+            : DailyTestTarget(minimum: 11, recommended: 12)
+        // Review tests beyond the candidates only repeat words, so Mixed takes the rest.
+        let reviewLimit = max(
+            Self.reviewLimitFloor,
+            (reviewCandidateCount + Self.reviewCandidatesPerTest - 1) / Self.reviewCandidatesPerTest
+        )
+        switch mode {
+        case .today:
+            let count = isIntakeDay ? 5 : 0
+            return DailyTestTarget(minimum: count, recommended: count)
+        case .review:
+            return DailyTestTarget(
+                minimum: min(review.minimum, reviewLimit),
+                recommended: min(review.recommended, reviewLimit)
+            )
+        case .mixed:
+            let count = isIntakeDay ? 1 : 2
+            return DailyTestTarget(
+                minimum: count + max(0, review.minimum - reviewLimit),
+                recommended: count + max(0, review.recommended - reviewLimit)
+            )
+        }
+    }
+}
+
 public struct StudyCalendar: Sendable {
     public let timeZone: TimeZone
 

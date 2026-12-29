@@ -23,6 +23,16 @@ enum SessionMode: String, CaseIterable, Identifiable {
 
     static var allCases: [SessionMode] { [.today, .review, .mixed] }
     var id: String { rawValue }
+
+    /// `nil` for legacy set modes, which no longer start.
+    var testMode: TestMode? {
+        switch self {
+        case .today: .today
+        case .review: .review
+        case .mixed: .mixed
+        case .set, .loose: nil
+        }
+    }
 }
 
 enum PracticeDirection: String, CaseIterable, Identifiable {
@@ -850,11 +860,41 @@ final class LearningCoordinator {
         }
     }
 
-    /// Tests of any mode, direction or format finished on the Seoul day of `date`.
-    func completedTestCount(onDayOf date: Date) throws -> Int {
+    /// Tests of any direction or format finished on the Seoul day of `date`,
+    /// per mode, against that day's targets. The review limit follows the
+    /// candidates left now, so targets can shift between Review and Mixed.
+    func dailyTestProgress(onDayOf date: Date) throws -> [DailyTestProgress] {
         let calendar = StudyCalendar()
         let dayStart = calendar.startOfDay(for: date)
-        guard let nextDayStart = calendar.date(byAddingDays: 1, to: dayStart) else { return 0 }
+        guard let nextDayStart = calendar.date(byAddingDays: 1, to: dayStart) else { return [] }
+        let completedCounts = try completedTestCounts(from: dayStart, to: nextDayStart)
+        let newWordCount = try context.fetchCount(FetchDescriptor<WordRecord>(predicate: #Predicate { word in
+            word.deletedAt == nil && word.createdAt >= dayStart && word.createdAt < nextDayStart
+        }))
+        let reviewCandidateCount = try reviewCandidateCount()
+        let policy = DailyTestTargetPolicy()
+        return TestMode.allCases.map { mode in
+            DailyTestProgress(
+                mode: mode,
+                completedCount: completedCounts[mode, default: 0],
+                target: policy.target(
+                    for: mode,
+                    newWordCount: newWordCount,
+                    reviewCandidateCount: reviewCandidateCount
+                )
+            )
+        }
+    }
+
+    /// The size of `ReviewCandidateList`, counted in the store.
+    private func reviewCandidateCount() throws -> Int {
+        let activeRaw = VocabularyLearningStatus.active.rawValue
+        return try context.fetchCount(FetchDescriptor<WordRecord>(predicate: #Predicate { word in
+            word.deletedAt == nil && word.statusRaw == activeRaw && (word.reviewState?.activePriority ?? 0) > 0
+        }))
+    }
+
+    private func completedTestCounts(from dayStart: Date, to nextDayStart: Date) throws -> [TestMode: Int] {
         var descriptor = FetchDescriptor<TestSessionRecord>(predicate: #Predicate { session in
             if let completedAt = session.completedAt {
                 return session.deletedAt == nil && completedAt >= dayStart && completedAt < nextDayStart
@@ -862,9 +902,15 @@ final class LearningCoordinator {
                 return false
             }
         })
-        descriptor.propertiesToFetch = [\.id]
+        descriptor.propertiesToFetch = [\.id, \.modeRaw]
         // IDs are not unique in the store, so an imported duplicate must count once.
-        return Set(try context.fetch(descriptor).map(\.id)).count
+        var countedIDs = Set<UUID>()
+        var counts: [TestMode: Int] = [:]
+        for session in try context.fetch(descriptor) where countedIDs.insert(session.id).inserted {
+            guard let mode = SessionMode(rawValue: session.modeRaw)?.testMode else { continue }
+            counts[mode, default: 0] += 1
+        }
+        return counts
     }
 
     func updateWord(_ word: WordRecord, term: String, meaningsText: String) throws {

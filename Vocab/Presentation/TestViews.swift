@@ -144,7 +144,7 @@ struct TestRunnerView: View {
     @State private var notice: String?
     @State private var tally = TestSessionTally()
     @State private var isCompleted = false
-    @State private var completedTodayCount: Int?
+    @State private var dailyProgress: [DailyTestProgress]?
     @FocusState private var isAnswerFocused: Bool
 
     private var question: SessionQuestion? {
@@ -153,7 +153,7 @@ struct TestRunnerView: View {
 
     var body: some View {
         if isCompleted {
-            TestCompletionView(modeTitle: run.session.modeRaw, tally: tally, completedTodayCount: completedTodayCount, onClose: closeRunner)
+            TestCompletionView(modeTitle: run.session.modeRaw, tally: tally, dailyProgress: dailyProgress, onClose: closeRunner)
                 .frame(minWidth: 760, minHeight: 640)
         } else if isReviewing {
             TestAnswerReviewView(answers: $pendingAnswers, allowsAcceptedAlias: true, notice: notice, showsTitle: true, contentPadding: 30, onFinish: finishReview)
@@ -349,7 +349,7 @@ struct TestRunnerView: View {
         }
         tally = TestSessionTally(answers: pendingAnswers)
         // Display only: a failed count must not block a saved completion.
-        completedTodayCount = try? coordinator.completedTestCount(onDayOf: completionDate)
+        dailyProgress = try? coordinator.dailyTestProgress(onDayOf: completionDate)
         closeGuard?.unsavedAnswerCount = 0
         notice = nil
         isCompleted = true
