@@ -1756,7 +1756,7 @@ final class LearningCoordinatorTests: XCTestCase {
         try context.save()
     }
 
-    func testCompletedTestCountResetsAtSeoulMidnightAndCombinesEveryTestType() throws {
+    func testDailyTestProgressCountsEachModeAndResetsAtSeoulMidnight() throws {
         let context = try makeContext()
         let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
         // Seoul midnight on 2026-05-25.
@@ -1799,19 +1799,73 @@ final class LearningCoordinatorTests: XCTestCase {
             format: .multipleChoice,
             completedAt: nextMidnight.addingTimeInterval(-1)
         )
-        insertSession(id: duplicated.id, completedAt: duplicated.completedAt)
+        insertSession(id: duplicated.id, mode: .review, completedAt: duplicated.completedAt)
+        insertSession(mode: .today, completedAt: midnight.addingTimeInterval(30))
+        insertSession(mode: .today, format: .multipleChoice, completedAt: midnight.addingTimeInterval(40))
         try context.save()
 
-        XCTAssertEqual(try coordinator.completedTestCount(onDayOf: midnight), 2)
-        XCTAssertEqual(try coordinator.completedTestCount(onDayOf: nextMidnight.addingTimeInterval(-1)), 2)
-        XCTAssertEqual(try coordinator.completedTestCount(onDayOf: nextMidnight), 0)
+        /// Completed tests as [신규, 복습, 혼합].
+        func counts(_ date: Date) throws -> [Int] {
+            let progress = try coordinator.dailyTestProgress(onDayOf: date)
+            XCTAssertEqual(progress.map(\.mode), [.today, .review, .mixed])
+            return progress.map(\.completedCount)
+        }
+        XCTAssertEqual(try counts(midnight), [2, 1, 1])
+        XCTAssertEqual(try counts(nextMidnight.addingTimeInterval(-1)), [2, 1, 1])
+        XCTAssertEqual(try counts(nextMidnight), [0, 0, 0])
 
         let session = insertSession(completedAt: nil)
         try coordinator.completeSession(session, date: nextMidnight)
-        XCTAssertEqual(try coordinator.completedTestCount(onDayOf: nextMidnight), 1)
+        XCTAssertEqual(try counts(nextMidnight), [0, 0, 1])
         // A retried completion of the same test is still one test.
         try coordinator.completeSession(session, date: nextMidnight.addingTimeInterval(5))
-        XCTAssertEqual(try coordinator.completedTestCount(onDayOf: nextMidnight), 1)
+        XCTAssertEqual(try counts(nextMidnight), [0, 0, 1])
+    }
+
+    func testDailyTestTargetsFollowTodaysNewWordsAndReviewCandidates() throws {
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        let midnight = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-05-24T15:00:00Z"))
+        let nextMidnight = midnight.addingTimeInterval(86_400)
+
+        func insertWord(_ term: String, createdAt: Date, priority: Int) -> WordRecord {
+            let word = WordRecord(term: term, createdAt: createdAt)
+            context.insert(word)
+            let state = ReviewStateRecord()
+            state.activePriority = priority
+            context.insert(state)
+            word.reviewState = state
+            return word
+        }
+        func targets(_ date: Date) throws -> [DailyTestTarget] {
+            try coordinator.dailyTestProgress(onDayOf: date).map(\.target)
+        }
+
+        for index in 0..<50 {
+            _ = insertWord("new\(index)", createdAt: midnight, priority: index < 41 ? 1 : 0)
+        }
+        // Neither a deleted nor a consolidating word is a review candidate.
+        for index in 0..<10 {
+            let word = insertWord("old\(index)", createdAt: midnight.addingTimeInterval(-1), priority: 1)
+            if index.isMultiple(of: 2) {
+                word.deletedAt = midnight
+            } else {
+                word.learningStatus = .consolidating
+            }
+        }
+        try context.save()
+
+        // 41 candidates allow 5 review tests; Mixed takes the rest.
+        XCTAssertEqual(try targets(midnight), [
+            DailyTestTarget(minimum: 5, recommended: 5),
+            DailyTestTarget(minimum: 5, recommended: 5),
+            DailyTestTarget(minimum: 3, recommended: 4)
+        ])
+        XCTAssertEqual(try targets(nextMidnight), [
+            DailyTestTarget(minimum: 0, recommended: 0),
+            DailyTestTarget(minimum: 5, recommended: 5),
+            DailyTestTarget(minimum: 8, recommended: 9)
+        ])
     }
 
     func testCompletingReviewedTestSavesEveryAnswerAtCompletionTimeOnOneSeoulDay() throws {

@@ -72,6 +72,56 @@ extension SessionMode {
     }
 }
 
+extension TestMode {
+    var shortTitle: String {
+        switch self {
+        case .today: "신규"
+        case .review: "복습"
+        case .mixed: "혼합"
+        }
+    }
+}
+
+extension DailyTestTarget {
+    var title: String {
+        minimum == recommended
+            ? "최소·권장 \(recommended)회"
+            : "최소 \(minimum)회 · 권장 \(recommended)회"
+    }
+}
+
+extension DailyTestProgress {
+    var statusTitle: String {
+        switch level {
+        case .untargeted: "오늘 목표 없음"
+        case .belowMinimum: "최소까지 \(target.minimum - completedCount)회"
+        case .minimumReached: "최소 달성 · 권장까지 \(target.recommended - completedCount)회"
+        case .recommendedReached: "권장 달성"
+        }
+    }
+}
+
+/// Each level differs in symbol as well as color, so color never carries it alone.
+extension DailyTestProgress.Level {
+    var systemImage: String {
+        switch self {
+        case .untargeted: "minus.circle"
+        case .belowMinimum: "circle.dashed"
+        case .minimumReached: "checkmark.circle"
+        case .recommendedReached: "checkmark.circle.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .untargeted: .secondary
+        case .belowMinimum: .orange
+        case .minimumReached: .blue
+        case .recommendedReached: .green
+        }
+    }
+}
+
 extension QuestionFormat {
     var setupDescription: String {
         switch self {

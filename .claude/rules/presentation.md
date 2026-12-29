@@ -50,10 +50,12 @@ answers, grading, session completion or which words a page offers.
   segmented `Picker` or `Button` there. macOS keeps the segmented `Picker`.
   (User decision, #71.)
 - A finished test shows a completion summary before closing; the tally is
-  display-only and never feeds grading. It also shows how many tests of any
-  type were completed that `Asia/Seoul` day (reset at 00:00), derived from
-  `completedAt` rather than a stored counter; unfinished tests do not count,
-  and a failed count hides the card without blocking completion.
+  display-only and never feeds grading. It also shows the tests completed
+  that `Asia/Seoul` day (reset at 00:00) per mode, never as one total, with
+  each mode's minimum and recommended count (user decision, #91) as a marked
+  bar whose level reads from symbol and text as well as color. Counts derive
+  from `completedAt` rather than a stored counter; unfinished tests do not
+  count, and a failed count hides the card without blocking completion.
 
 ## Cards
 

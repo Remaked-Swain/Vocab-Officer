@@ -6,6 +6,45 @@ final class StudyPoliciesTests: XCTestCase {
     private let seoul = StudyCalendar()
     private let policy = ProgressPolicy()
 
+    func testDailyTestTargetsSwitchAtFiftyNewWords() {
+        XCTAssertEqual(dailyTargets(newWords: 50, candidates: 200), [[5, 5], [7, 8], [1, 1]])
+        XCTAssertEqual(dailyTargets(newWords: 49, candidates: 200), [[0, 0], [11, 12], [2, 2]])
+    }
+
+    func testReviewLimitMovesDailyTestsToMixedAndKeepsTheTotal() {
+        XCTAssertEqual(dailyTargets(newWords: 100, candidates: 71), [[5, 5], [7, 8], [1, 1]])
+        XCTAssertEqual(dailyTargets(newWords: 100, candidates: 70), [[5, 5], [7, 7], [1, 2]])
+        XCTAssertEqual(dailyTargets(newWords: 0, candidates: 101), [[0, 0], [11, 11], [2, 3]])
+        XCTAssertEqual(dailyTargets(newWords: 0, candidates: 0), [[0, 0], [2, 2], [11, 12]])
+    }
+
+    func testDailyTestProgressLevelChangesAtMinimumAndRecommendedCounts() {
+        func level(_ count: Int, _ minimum: Int, _ recommended: Int) -> DailyTestProgress.Level {
+            DailyTestProgress(
+                mode: .review,
+                completedCount: count,
+                target: DailyTestTarget(minimum: minimum, recommended: recommended)
+            ).level
+        }
+        XCTAssertEqual(level(6, 7, 8), .belowMinimum)
+        XCTAssertEqual(level(7, 7, 8), .minimumReached)
+        XCTAssertEqual(level(8, 7, 8), .recommendedReached)
+        XCTAssertEqual(level(9, 7, 8), .recommendedReached)
+        XCTAssertEqual(level(3, 0, 0), .untargeted)
+    }
+
+    /// [minimum, recommended] of 신규, 복습 and 혼합.
+    private func dailyTargets(newWords: Int, candidates: Int) -> [[Int]] {
+        TestMode.allCases.map { mode in
+            let target = DailyTestTargetPolicy().target(
+                for: mode,
+                newWordCount: newWords,
+                reviewCandidateCount: candidates
+            )
+            return [target.minimum, target.recommended]
+        }
+    }
+
     func testAnswerJudgeAcceptsNormalizedCoreMeaningAndRegisteredAlias() {
         let word = makeWord(
             spelling: "apple",
