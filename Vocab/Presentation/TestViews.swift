@@ -20,6 +20,9 @@ struct TestSetupView: View {
                 .foregroundStyle(.secondary)
 
             Form {
+                Section("오늘 수행한 테스트") {
+                    DailyTestProgressSummary()
+                }
                 Section {
                     Picker("모드", selection: $mode) {
                         ForEach(SessionMode.allCases, id: \.self) { mode in
