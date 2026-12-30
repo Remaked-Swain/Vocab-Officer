@@ -657,16 +657,22 @@ private struct DailyTestProgressRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(progress.mode.shortTitle)
-                    .font(.callout.weight(.semibold))
-                Label(progress.statusTitle, systemImage: progress.level.systemImage)
-                    .font(.caption)
-                    .labelIconToTitleSpacing(4)
-                    .foregroundStyle(progress.level.tint)
-                Spacer(minLength: 8)
-                Text("\(progress.completedCount)회")
-                    .font(.title3.monospacedDigit().weight(.semibold))
+            // Large text moves the status to its own line instead of cutting it.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    title
+                    status
+                    Spacer(minLength: 8)
+                    count
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        title
+                        Spacer(minLength: 8)
+                        count
+                    }
+                    status
+                }
             }
             if progress.level != .untargeted {
                 DailyTestProgressBar(progress: progress)
@@ -676,6 +682,144 @@ private struct DailyTestProgressRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private var title: some View {
+        Text(progress.mode.shortTitle)
+            .font(.callout.weight(.semibold))
+    }
+
+    private var status: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Image(systemName: progress.level.systemImage)
+            Text(progress.statusTitle)
+        }
+        .font(.caption)
+        .foregroundStyle(progress.level.tint)
+    }
+
+    private var count: some View {
+        Text("\(progress.completedCount)회")
+            .font(.title3.monospacedDigit().weight(.semibold))
+    }
+}
+
+/// Today's tests per mode on the test tab, so checking them takes no test.
+/// One line per mode keeps the start button on screen on small iPhones.
+/// A single view, to sit in one list row and own one loading task.
+struct DailyTestProgressSummary: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.vocabStoreRevision) private var storeRevision
+    @State private var progress: [DailyTestProgress]?
+    @State private var hasLoadFailed = false
+
+    var body: some View {
+        Group {
+            if hasLoadFailed {
+                Text("오늘 횟수를 불러오지 못했습니다.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else if let progress {
+                DailyTestProgressLines(progress: progress)
+            } else {
+                DailyTestProgressLines(progress: Self.placeholder)
+                    .redacted(reason: .placeholder)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        .task(id: storeRevision) {
+            guard await PageReloadPolicy.shouldLoad(hasSnapshot: progress != nil) else { return }
+            await reloadEverySeoulDay()
+        }
+    }
+
+    /// Holds the layout while the first load runs.
+    private static let placeholder = TestMode.allCases.map {
+        DailyTestProgress(mode: $0, completedCount: 0, target: DailyTestTarget(minimum: 1, recommended: 1))
+    }
+
+    /// Loads now and again at each Seoul midnight, when the counts reset
+    /// without any store change.
+    private func reloadEverySeoulDay() async {
+        let calendar = StudyCalendar()
+        while !Task.isCancelled {
+            let now = Date.now
+            await load(asOf: now)
+            guard let nextDayStart = calendar.date(byAddingDays: 1, to: calendar.startOfDay(for: now)) else { return }
+            // Sleep only throws on cancellation, which ends the loop.
+            try? await Task.sleep(for: .seconds(max(1, nextDayStart.timeIntervalSinceNow)))
+        }
+    }
+
+    private func load(asOf date: Date) async {
+        do {
+            let loaded = try await VocabLibraryReadModel.dailyTestProgress(asOf: date, in: context.container)
+            guard !Task.isCancelled else { return }
+            progress = loaded
+            hasLoadFailed = false
+        } catch {
+            guard !Task.isCancelled else { return }
+            hasLoadFailed = true
+        }
+    }
+}
+
+struct DailyTestProgressLines: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let progress: [DailyTestProgress]
+
+    var body: some View {
+        // Larger text leaves the one-line bar too short to read its marks.
+        if dynamicTypeSize >= .xxLarge {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(progress, id: \.mode) { DailyTestProgressRow(progress: $0) }
+            }
+        } else {
+            lines
+                .accessibilityRepresentation {
+                    VStack {
+                        ForEach(progress, id: \.mode) { item in
+                            Text(item.accessibilityDescription)
+                        }
+                    }
+                }
+        }
+    }
+
+    private var lines: some View {
+        Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
+            ForEach(progress, id: \.mode) { item in
+                GridRow {
+                    // Not a Label: inside an iOS List row it drops the title here
+                    // and grows to the row's icon size.
+                    HStack(spacing: 4) {
+                        Image(systemName: item.level.systemImage)
+                            .foregroundStyle(item.level.tint)
+                        Text(item.mode.shortTitle)
+                    }
+                    .font(.callout.weight(.semibold))
+                    .fixedSize()
+                    if item.level == .untargeted {
+                        Text(item.statusTitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        DailyTestProgressBar(progress: item)
+                    }
+                    Text("\(item.completedCount)회")
+                        .font(.callout.monospacedDigit().weight(.semibold))
+                        .fixedSize()
+                        .gridColumnAlignment(.trailing)
+                    Text(item.level == .untargeted ? "" : item.target.title)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+            }
+        }
     }
 }
 

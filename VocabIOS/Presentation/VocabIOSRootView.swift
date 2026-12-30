@@ -722,7 +722,10 @@ private struct VocabIOSTestSetupView: View {
 
     var body: some View {
         List {
+            // One section for both: a second header would push the start button
+            // behind the tab bar on an iPhone 12 mini.
             Section {
+                DailyTestProgressSummary()
                 Picker("모드", selection: $mode) {
                     ForEach(SessionMode.allCases) { mode in
                         Text(mode.rawValue).tag(mode)
@@ -730,7 +733,7 @@ private struct VocabIOSTestSetupView: View {
                 }
                 .pickerStyle(.segmented)
             } header: {
-                Text("모드")
+                Text("오늘 수행한 테스트 · 모드")
             } footer: {
                 Text(mode.setupDescription)
             }
@@ -787,6 +790,8 @@ private struct VocabIOSTestSetupView: View {
                 }
             }
         }
+        // Keeps the start button above the tab bar on an iPhone 12 mini.
+        .listSectionSpacing(.compact)
         .sheet(item: $activeRun) { run in
             NavigationStack {
                 VocabIOSTestRunnerView(run: run)

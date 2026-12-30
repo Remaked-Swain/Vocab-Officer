@@ -99,6 +99,11 @@ extension DailyTestProgress {
         case .recommendedReached: "권장 달성"
         }
     }
+
+    var accessibilityDescription: String {
+        let summary = "\(mode.shortTitle) \(completedCount)회, \(statusTitle)"
+        return level == .untargeted ? summary : "\(summary), \(target.title)"
+    }
 }
 
 /// Each level differs in symbol as well as color, so color never carries it alone.

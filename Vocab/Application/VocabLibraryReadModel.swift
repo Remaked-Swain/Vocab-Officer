@@ -208,6 +208,11 @@ enum VocabLibraryReadModel {
         return ReviewPriorityGroup.groups(from: words)
     }
 
+    @concurrent
+    static func dailyTestProgress(asOf date: Date, in container: ModelContainer) async throws -> [DailyTestProgress] {
+        try LearningCoordinator(context: ModelContext(container)).dailyTestProgress(onDayOf: date)
+    }
+
     /// Resolves a library search to ordered word IDs, or `nil` for a blank query
     /// (the whole library in headword order).
     @concurrent

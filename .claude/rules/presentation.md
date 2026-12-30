@@ -56,6 +56,10 @@ answers, grading, session completion or which words a page offers.
   bar whose level reads from symbol and text as well as color. Counts derive
   from `completedAt` rather than a stored counter; unfinished tests do not
   count, and a failed count hides the card without blocking completion.
+- The test tab shows the same counts and targets before a test starts (user
+  request, #93), first on the page with one line per mode; iOS puts them in
+  the mode section so the start button stays above the tab bar on an iPhone
+  12 mini. They reload per store change and at Seoul midnight.
 
 ## Cards
 

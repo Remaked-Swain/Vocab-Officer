@@ -27,6 +27,36 @@ final class VocabLibraryReadModelTests: XCTestCase {
         XCTAssertEqual(snapshot.groups[0].words.map { Set($0.meanings) }, [["먼저", "앞"], ["나중"]])
     }
 
+    func testDailyTestProgressReadsTestsSavedByAnotherContextAndResetsNextSeoulDay() async throws {
+        let container = try makeContainer()
+        let context = ModelContext(container)
+        // One second before Seoul midnight.
+        let completedAt = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-03-10T14:59:59Z"))
+        let before = try await VocabLibraryReadModel.dailyTestProgress(asOf: completedAt, in: container)
+        XCTAssertEqual(before.map(\.completedCount), [0, 0, 0])
+
+        let session = TestSessionRecord(
+            directionRaw: PracticeDirection.enToKo.rawValue,
+            modeRaw: SessionMode.review.rawValue,
+            seoulDay: SeoulCalendar.day(for: completedAt),
+            wordIDs: [],
+            wasReduced: true,
+            startedAt: completedAt
+        )
+        session.completedAt = completedAt
+        context.insert(session)
+        try context.save()
+
+        let sameDay = try await VocabLibraryReadModel.dailyTestProgress(asOf: completedAt, in: container)
+        XCTAssertEqual(sameDay.map(\.mode), [.today, .review, .mixed])
+        XCTAssertEqual(sameDay.map(\.completedCount), [0, 1, 0])
+        let nextDay = try await VocabLibraryReadModel.dailyTestProgress(
+            asOf: completedAt.addingTimeInterval(1),
+            in: container
+        )
+        XCTAssertEqual(nextDay.map(\.completedCount), [0, 0, 0])
+    }
+
     func testConsolidatingWordsIncludeLegacyStatusesInHeadwordOrder() async throws {
         let container = try makeContainer()
         let context = ModelContext(container)
