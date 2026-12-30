@@ -862,7 +862,8 @@ final class LearningCoordinator {
 
     /// Tests of any direction or format finished on the Seoul day of `date`,
     /// per mode, against that day's targets. The review limit follows the
-    /// candidates left now, so targets can shift between Review and Mixed.
+    /// candidates at the start of the day, so finishing a test never moves a
+    /// target; registering new words can.
     func dailyTestProgress(onDayOf date: Date) throws -> [DailyTestProgress] {
         let calendar = StudyCalendar()
         let dayStart = calendar.startOfDay(for: date)
@@ -871,7 +872,7 @@ final class LearningCoordinator {
         let newWordCount = try context.fetchCount(FetchDescriptor<WordRecord>(predicate: #Predicate { word in
             word.deletedAt == nil && word.createdAt >= dayStart && word.createdAt < nextDayStart
         }))
-        let reviewCandidateCount = try reviewCandidateCount()
+        let reviewCandidateCount = try reviewCandidateCount(atDayStart: dayStart)
         let policy = DailyTestTargetPolicy()
         return TestMode.allCases.map { mode in
             DailyTestProgress(
@@ -886,12 +887,33 @@ final class LearningCoordinator {
         }
     }
 
-    /// The size of `ReviewCandidateList`, counted in the store.
-    private func reviewCandidateCount() throws -> Int {
+    /// The size `ReviewCandidateList` had at `dayStart`. Synced attempts decide
+    /// it, so both platforms agree without a stored value. Today's candidates
+    /// are counted in the store; only words tested since then replay their
+    /// earlier attempts to correct that count.
+    private func reviewCandidateCount(atDayStart dayStart: Date) throws -> Int {
         let activeRaw = VocabularyLearningStatus.active.rawValue
-        return try context.fetchCount(FetchDescriptor<WordRecord>(predicate: #Predicate { word in
+        let neverTested = Date.distantPast
+        let currentCount = try context.fetchCount(FetchDescriptor<WordRecord>(predicate: #Predicate { word in
             word.deletedAt == nil && word.statusRaw == activeRaw && (word.reviewState?.activePriority ?? 0) > 0
         }))
+        // Only a failure raises priority, so a never-failed word is no candidate.
+        var testedDescriptor = FetchDescriptor<WordRecord>(predicate: #Predicate { word in
+            word.deletedAt == nil
+                && (word.reviewState?.failureCheck ?? 0) > 0
+                && (word.reviewState?.lastTestedAt ?? neverTested) >= dayStart
+        })
+        testedDescriptor.relationshipKeyPathsForPrefetching = [\.attempts, \.meanings, \.reviewState]
+        return try context.fetch(testedDescriptor).reduce(currentCount) { count, word in
+            let earlierAttempts = word.allAttempts.filter { $0.answeredAt < dayStart }
+            // Conflicting attempts cannot be replayed; the stored state stands.
+            guard let earlier = expectedReviewState(for: word, attempts: earlierAttempts).expected else {
+                return count
+            }
+            let isCandidate = word.statusRaw == activeRaw && (word.reviewState?.activePriority ?? 0) > 0
+            let wasCandidate = earlier.statusRaw == activeRaw && earlier.activePriority > 0
+            return count + (wasCandidate ? 1 : 0) - (isCandidate ? 1 : 0)
+        }
     }
 
     private func completedTestCounts(from dayStart: Date, to nextDayStart: Date) throws -> [TestMode: Int] {

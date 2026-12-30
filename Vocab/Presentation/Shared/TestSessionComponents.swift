@@ -566,9 +566,12 @@ struct AnswerComparisonView: View {
 struct TestCompletionView: View {
     let modeTitle: String
     let tally: TestSessionTally
-    /// Includes the test just finished; nil hides the card when the counts are unavailable.
-    let dailyProgress: [DailyTestProgress]?
+    /// When the finished test was saved; its Seoul day is the one summarized.
+    let completedAt: Date
     let onClose: () -> Void
+    @Environment(\.modelContext) private var context
+    @State private var dailyProgress: [DailyTestProgress]?
+    @State private var hasProgressFailed = false
 
     var body: some View {
         // Scrolls only when a small screen or large text cannot fit the summary.
@@ -577,6 +580,17 @@ struct TestCompletionView: View {
             ScrollView { summary }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Loads off the main actor, so the summary never waits for the counts.
+        .task(id: completedAt) {
+            do {
+                dailyProgress = try await VocabLibraryReadModel.dailyTestProgress(
+                    asOf: completedAt,
+                    in: context.container
+                )
+            } catch {
+                hasProgressFailed = true
+            }
+        }
     }
 
     private var summary: some View {
@@ -609,8 +623,13 @@ struct TestCompletionView: View {
                         .accessibilityElement(children: .combine)
                     }
                 }
+                // Display only: a failed count hides the card, never the completion.
                 if let dailyProgress {
                     DailyTestProgressCard(progress: dailyProgress)
+                } else if !hasProgressFailed {
+                    DailyTestProgressCard(progress: DailyTestProgress.placeholder)
+                        .redacted(reason: .placeholder)
+                        .accessibilityHidden(true)
                 }
             }
             .frame(maxWidth: 420)
@@ -627,6 +646,13 @@ struct TestCompletionView: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity)
+    }
+}
+
+private extension DailyTestProgress {
+    /// Holds the layout while the first load runs.
+    static let placeholder = TestMode.allCases.map {
+        DailyTestProgress(mode: $0, completedCount: 0, target: DailyTestTarget(minimum: 1, recommended: 1))
     }
 }
 
@@ -722,7 +748,7 @@ struct DailyTestProgressSummary: View {
             } else if let progress {
                 DailyTestProgressLines(progress: progress)
             } else {
-                DailyTestProgressLines(progress: Self.placeholder)
+                DailyTestProgressLines(progress: DailyTestProgress.placeholder)
                     .redacted(reason: .placeholder)
                     .accessibilityHidden(true)
             }
@@ -733,11 +759,6 @@ struct DailyTestProgressSummary: View {
             guard await PageReloadPolicy.shouldLoad(hasSnapshot: progress != nil) else { return }
             await reloadEverySeoulDay()
         }
-    }
-
-    /// Holds the layout while the first load runs.
-    private static let placeholder = TestMode.allCases.map {
-        DailyTestProgress(mode: $0, completedCount: 0, target: DailyTestTarget(minimum: 1, recommended: 1))
     }
 
     /// Loads now and again at each Seoul midnight, when the counts reset
@@ -860,15 +881,11 @@ private struct DailyTestProgressBar: View {
     }
 }
 
-#Preview("테스트 완료") {
-    TestCompletionView(
-        modeTitle: "복습",
-        tally: TestSessionTally(),
-        dailyProgress: [
-            DailyTestProgress(mode: .today, completedCount: 5, target: DailyTestTarget(minimum: 5, recommended: 5)),
-            DailyTestProgress(mode: .review, completedCount: 7, target: DailyTestTarget(minimum: 7, recommended: 8)),
-            DailyTestProgress(mode: .mixed, completedCount: 0, target: DailyTestTarget(minimum: 1, recommended: 1))
-        ],
-        onClose: {}
-    )
+#Preview("오늘 수행한 테스트") {
+    DailyTestProgressCard(progress: [
+        DailyTestProgress(mode: .today, completedCount: 5, target: DailyTestTarget(minimum: 5, recommended: 5)),
+        DailyTestProgress(mode: .review, completedCount: 7, target: DailyTestTarget(minimum: 7, recommended: 8)),
+        DailyTestProgress(mode: .mixed, completedCount: 0, target: DailyTestTarget(minimum: 1, recommended: 1))
+    ])
+    .padding()
 }

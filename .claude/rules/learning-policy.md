@@ -61,6 +61,9 @@ How pages show this policy is in `presentation.md`; intake timing advice is in
   minimum/recommended of Today, Review, Mixed: 5/5, 7/8, 1/1 on a day with
   50 or more new words, else 0/0, 11/12, 2/2. Review is limited to
   max(2, ⌈review candidates ÷ 10⌉) and Mixed takes what the limit cuts.
+  The candidates are those at the start of the Seoul day, replayed from
+  attempts, so a finished test never moves that day's targets; reaching 50
+  new words does, and editing or deleting a word can (user decision, #95).
 - Generation uses presentation summaries and cached candidate pools, never
   full attempt-history scans.
 

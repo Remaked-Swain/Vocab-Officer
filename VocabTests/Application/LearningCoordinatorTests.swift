@@ -1868,6 +1868,79 @@ final class LearningCoordinatorTests: XCTestCase {
         ])
     }
 
+    func testDailyTestTargetsStayFixedUntilNewWordsAreRegistered() throws {
+        let context = try makeContext()
+        let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
+        let midnight = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-05-24T15:00:00Z"))
+        let yesterday = midnight.addingTimeInterval(-3_600)
+        let nextMidnight = midnight.addingTimeInterval(86_400)
+        let words = try coordinator.registerWords(drafts(count: 60), date: yesterday.addingTimeInterval(-86_400))
+
+        /// Answers each word once in its own finished test.
+        func answer(_ words: ArraySlice<WordRecord>, _ result: FinalResult, at date: Date) throws {
+            let session = TestSessionRecord(
+                directionRaw: PracticeDirection.enToKo.rawValue,
+                modeRaw: SessionMode.review.rawValue,
+                seoulDay: SeoulCalendar.day(for: date),
+                wordIDs: words.map(\.id),
+                wasReduced: false,
+                startedAt: date,
+                questionFormatRaw: QuestionFormat.typed.rawValue
+            )
+            context.insert(session)
+            for (index, word) in words.enumerated() {
+                let question = SessionQuestion(
+                    word: word, direction: .enToKo, format: .typed, index: index, choices: []
+                )
+                try coordinator.commit(
+                    answer: "",
+                    result: result,
+                    automatic: result,
+                    matchedMeaningID: word.activeMeanings.first?.id,
+                    question: question,
+                    session: session,
+                    date: date
+                )
+            }
+            try coordinator.completeSession(session, date: date)
+        }
+        /// Recommended tests as [신규, 복습, 혼합].
+        func recommended(_ date: Date) throws -> [Int] {
+            try coordinator.dailyTestProgress(onDayOf: date).map(\.target.recommended)
+        }
+        func liveCandidateCount() -> Int {
+            words.filter { $0.learningStatus == .active && ($0.reviewState?.activePriority ?? 0) > 0 }.count
+        }
+
+        // Two earlier success days put the last 10 words in 장기정착.
+        for date in [yesterday.addingTimeInterval(-86_400), yesterday] {
+            try answer(words[50..<60], .correct, at: date)
+        }
+        XCTAssertTrue(words[50..<60].allSatisfy { $0.learningStatus == .consolidating })
+        try answer(words[0..<40], .incorrect, at: yesterday)
+        XCTAssertEqual(try recommended(midnight), [0, 4, 10])
+
+        // Clearing 30 candidates leaves the day's targets as they were.
+        try answer(words[0..<30], .correct, at: midnight.addingTimeInterval(60))
+        try answer(words[0..<30], .correct, at: midnight.addingTimeInterval(120))
+        XCTAssertEqual(liveCandidateCount(), 10)
+        XCTAssertEqual(try recommended(midnight.addingTimeInterval(180)), [0, 4, 10])
+
+        // So does failing 20 other words, 장기정착 ones included.
+        try answer(words[40..<60], .incorrect, at: midnight.addingTimeInterval(240))
+        XCTAssertEqual(liveCandidateCount(), 30)
+        XCTAssertEqual(try recommended(midnight.addingTimeInterval(300)), [0, 4, 10])
+
+        for index in 0..<50 {
+            context.insert(WordRecord(term: "added\(index)", createdAt: midnight.addingTimeInterval(360)))
+        }
+        try context.save()
+        XCTAssertEqual(try recommended(midnight.addingTimeInterval(420)), [5, 4, 5])
+
+        // The next day starts from the 30 candidates left.
+        XCTAssertEqual(try recommended(nextMidnight), [0, 3, 11])
+    }
+
     func testCompletingReviewedTestSavesEveryAnswerAtCompletionTimeOnOneSeoulDay() throws {
         let context = try makeContext()
         let coordinator = LearningCoordinator(context: context, syncMode: .localOnly)
